@@ -9,20 +9,67 @@ Android library (`qwenimage21`, AAR), demo app, adb CLI, and model conversion sc
 Converted models: **[evankuo/Qwen-Image-2.1-MNN](https://huggingface.co/evankuo/Qwen-Image-2.1-MNN)**.
 Prebuilt APK/AAR: **[Releases](https://github.com/scsonic/libQwenImage21/releases)**.
 
-> **Recommended: int4 + Turbo** (`dit_turbo.mnn`, fixed 6 steps, ~220 s end to end on a Snapdragon 8 Gen 2). The
-> base int4 model gives the same quality at 20+ steps (~450 s). An experimental **2-bit DiT** is also available
-> but **not recommended** — it isn't even faster, and a 10-prompt test found it draws the wrong subject entirely
-> on 2 of 10 prompts, regardless of step count. Details: [docs/TWOBIT.md](docs/TWOBIT.md).
+> **Native OpenCL Layer-by-Layer Streaming + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps)** (`dit_dmd2_2step.qi21`, fixed **2 steps**, `sigmas=[1.0, 0.5]`, `true_cfg_scale=1.0`).
+> Inspired by [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela), the DiT runs on a standalone bare-metal C++17 + OpenCL engine with **2-slot double-buffered layer streaming** (`pread` + `posix_fadvise(POSIX_FADV_DONTNEED)`), custom Adreno `mad()` 4×4 W4A16 GEMM, rank-32 FP16 LoRA `:branch`, and tiled **FlashAttention-2**.
+> - **DiT Peak RAM drops from ~5.5 GB → ~745 MiB** (7.4× lower, flat across all 32 layers) — scales cleanly from **256×256** all the way to **native 1080p Full HD (`1920×1088`, 8,160 tokens)** on-device with **zero OOM**!
+> - **Speed (Snapdragon 8 Gen 2 / Adreno 740):** **41.5 s** (256²) · **45.0 s** (320² App) · **105.4 s** (512²) · **121.1 s** (640×480) · **~96 s** (384² Edit) · **457 s** (720p) · **531 s** (1024²) · **25.6 min** (native 1080p).
+
+### On-Device DMD2 2-step Showcase (Snapdragon 8 Gen 2, OpenCL Layer Streaming)
+
+**Native High-Resolution 16:9 & 1 MP Renders (2 steps, 0 OOM on phone):**
 
 <p>
-<img src="docs/sample_coffee_shop.png" width="22%"/>
-<img src="docs/turbo_t2i_kimono.png" width="19%"/>
-<img src="docs/turbo_edit_yukata.png" width="19%"/>
-<img src="docs/demo_app.png" width="15%"/>
+<img src="docs/dmd2_1920x1088_harbor.png" width="49%"/>
+<img src="docs/dmd2_1280x736_valley.png" width="49%"/>
 </p>
 
-*Left: base model. Middle two: Turbo text-to-image, then an edit of it (same face, new outfit). More samples:
-[docs/TURBO.md](docs/TURBO.md). Image-editing gallery (20 outfit/pose edits of one photo): [docs/GALLERY.md](docs/GALLERY.md).*
+*Left: Native **1080p Full HD (`1920×1088`, 8,160 tokens)** coastal harbor sunset (1534.5 s, Tiny VAE 1.46 s). Right: Native **720p HD (`1280×736`, 3,680 tokens)** misty pine valley at sunrise (457.0 s).*
+
+**Common Aspect Ratios & Demo App (256² · 320² App · 640×480 4:3 · 800×448 · 960×544 · 1024×1024):**
+
+<p>
+<img src="docs/dmd2_640x480_bookstore.png" width="26%"/>
+<img src="docs/dmd2_800x448_shinkansen.png" width="35%"/>
+<img src="docs/dmd2_960x544_nightmarket.png" width="35%"/>
+</p>
+
+<p>
+<img src="docs/dmd2_t2i_256_cafe.png" width="19%"/>
+<img src="docs/dmd2_t2i_512_apple.png" width="23%"/>
+<img src="docs/dmd2_t2i_1024_temple.png" width="28%"/>
+<img src="docs/dmd2_demo_app.png" width="16%"/>
+</p>
+
+*Top row: 640×480 (4:3, 121.1 s) · 800×448 (16:9, 142.6 s) · 960×544 (16:9 qHD, 214.7 s). Bottom row: 256×256 café (41.5 s) · 512×512 apple (DiT 87.0 s, cos 0.9995 vs PyTorch) · 1024×1024 autumn temple (531.1 s) · Demo App screenshot (320×320 in **45.0 s** end-to-end).*
+
+**Image Editing (Base 512×512 T2I → 384×384 Edits in ~96 s each, 2 steps):**
+
+<p>
+<img src="docs/dmd2_t2i_512_student.png" width="23%"/>
+<img src="docs/dmd2_edit_hair_ponytail.png" width="23%"/>
+<img src="docs/dmd2_edit_outfit_sweater.png" width="23%"/>
+<img src="docs/dmd2_edit_pose_reading.png" width="23%"/>
+</p>
+
+*Left: Base 512×512 T2I portrait (105.4 s). Right three (each ~96 s at 384×384): hairstyle edit (high ponytail) · outfit edit (cream knit sweater & plaid scarf) · pose edit (sitting on a bench reading a book).*
+
+### On-Device Benchmarks (QCS8550 / Snapdragon 8 Gen 2 / Adreno 740)
+
+| Mode & Resolution | Aspect | Tokens (`N`) | Text Encoder | Prefix (32L) | DiT (2 steps, 32L) | Tiny VAE | **Total** |
+|---|---|---:|---:|---:|---:|---:|---:|
+| T2I **256×256** | 1:1 | 256 | 15.9 s | 5.1 s | 2 × 9.8 s = 19.6 s | 0.41 s | **41.5 s** |
+| T2I **320×320** (App) | 1:1 | 400 | 8.8 s | 5.0 s | 2 × 15.1 s = 30.3 s | 0.27 s | **45.0 s** |
+| T2I **512×512** | 1:1 | 1,024 | 17.0 s | 5.1 s | 2 × 41.2 s = 82.4 s | 0.38 s | **105.4 s** |
+| T2I **640×480** | 4:3 | 1,200 | 15.9 s | 5.0 s | 2 × 49.4 s = 98.8 s | 0.72 s | **121.1 s** |
+| T2I **480×640** | 3:4 | 1,200 | 17.2 s | 5.1 s | 2 × 49.5 s = 99.1 s | 0.55 s | **122.5 s** |
+| T2I **800×448** | 16:9 | 1,400 | 17.0 s | 5.0 s | 2 × 59.8 s = 119.6 s | 0.43 s | **142.6 s** |
+| T2I **960×544** (qHD) | 16:9 | 2,040 | 15.9 s | 5.1 s | 2 × 96.3 s = 192.6 s | 0.52 s | **214.7 s** |
+| T2I **1280×736** (720p) | 16:9 | 3,680 | 16.8 s | 5.1 s | 2 × 216.9 s = 433.7 s | 0.87 s | **457.0 s** |
+| T2I **1024×1024** (1 MP) | 1:1 | 4,096 | 15.9 s | 5.0 s | 2 × 254.4 s = 508.8 s | 0.90 s | **531.1 s** |
+| T2I **1920×1088** (1080p) | 16:9 | 8,160 | 17.3 s | 5.1 s | 2 × 755.0 s = 1510.1 s | 1.46 s | **1534.5 s** |
+| Edit **384×384** (1 ref) | 1:1 | 576 (P≈615) | 22.7 s (+VL) | 23.5 s | 2 × 24.3 s = 48.6 s | 0.61 s | **96.0 s** |
+
+*(DiT Peak RAM at 512²: **~745 MiB** via 2-slot layer streaming, vs ~5.5 GB in the previous MNN 6-step Turbo / 20-step base builds.)*
 
 **Also in this repo:** a distilled [Tiny VAE](docs/TINY_VAE.md) (default — ~200x faster decode, near-identical
 output), [multi-reference editing](docs/MULTI_REF.md) (up to 2 images), and a [Download tab](#quick-start-demo-app)
@@ -162,9 +209,9 @@ before non-research use.
 
 在 Android 手機上**完全離線**跑 Qwen-Image-2.1 文生圖與圖片編輯：MNN、OpenCL GPU。
 
-> **推薦用法：int4 + Turbo**（`dit_turbo.mnn`，固定 6 步，測試機約 220 秒跑完）。原始 int4 模型 20+ 步也是同樣
-> 品質，只是約慢一倍。另外有個實驗性的 **2-bit DiT**，但**不建議使用**——速度沒有比較快，而且拿 10 個不同
-> prompt 測試，有 2 個直接把主體畫錯（不管步數多寡），細節見 [docs/TWOBIT.md](docs/TWOBIT.md)。
+> **最新推薦：原生 OpenCL 逐層串流 + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps)**（`dit_dmd2_2step.qi21`，固定 **2 步**）。參考 [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) 的逐層串流概念，以裸機 C++17 + OpenCL 實作 2-slot 雙緩衝預取、手寫 Adreno `mad()` 4×4 W4A16 GEMM、rank-32 FP16 LoRA `:branch` 與 **FlashAttention-2**：
+> - **DiT 峰值記憶體從 ~5.5 GB 降至 ~745 MiB**（降幅 **7.4×**，32 層全程平滑不隨模型大小增長），從 256×256 一路到 **原生 1080p Full HD（1920×1088，8,160 tokens）** 皆可在手機上 0 OOM 跑完！
+> - **Snapdragon 8 Gen 2（Adreno 740）實測**：256² **41.5 秒**、320² App **45.0 秒**、512² **105.4 秒**、640×480 **121.1 秒**、800×448 **142.6 秒**、960×544 **214.7 秒**、720p **457 秒**、1024² **531 秒**、1080p **25.6 分鐘**、384² 圖片編輯 **~96 秒**。
 
 - **快速開始**：安裝 [Releases](https://github.com/scsonic/libQwenImage21/releases) 的 APK → App 裡切到
   **Download** 分頁，勾選 Standard + Turbo（推薦）後按「Download models」（可續傳、會驗證 checksum）→ 切到

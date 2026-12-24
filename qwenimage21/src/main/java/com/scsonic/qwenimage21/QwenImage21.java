@@ -37,6 +37,9 @@ public final class QwenImage21 implements AutoCloseable {
             "text_encoder/te_llm_config.json",
     };
 
+    /** Native OpenCL layer-by-layer streaming DMD2 2-step DiT (Q4_K + rank-32 LoRA, ~4.4 GB, ~750 MB peak RAM). */
+    public static final String[] DMD2_2STEP_DIT_FILES = {"dit_dmd2_2step.qi21"};
+
     /** The base model, int4 (GGUF Q4_K): 20–40 step schedule, {@link Options#turbo} = false,
      * {@link Options#dit2Bit} = false. ~4.5 GB. */
     public static final String[] STANDARD_DIT_FILES = {"dit.mnn", "dit.mnn.weight"};
@@ -279,7 +282,9 @@ public final class QwenImage21 implements AutoCloseable {
     /** Loads the runtime; the heavy stages are loaded lazily during generation. */
     public QwenImage21(File modelDir, Options options) {
         Options o = options != null ? options : new Options();
-        String missing = missing(modelDir, concat(concat(SHARED_FILES, ditFiles(o.dit2Bit, o.turbo)),
+        boolean hasDmd2 = new File(modelDir, "dit_dmd2_2step.qi21").isFile();
+        String[] reqDit = hasDmd2 ? DMD2_2STEP_DIT_FILES : ditFiles(o.dit2Bit, o.turbo);
+        String missing = missing(modelDir, concat(concat(SHARED_FILES, reqDit),
                 o.tinyVae ? TINY_VAE_FILES : REAL_VAE_FILES));
         if (missing != null) {
             throw new IllegalArgumentException("Qwen-Image-2.1 model files missing in " + modelDir + ": " + missing);
@@ -374,8 +379,16 @@ public final class QwenImage21 implements AutoCloseable {
         return missing(modelDir, EDIT_FILES);
     }
 
-    /** Null if {@link #SHARED_FILES} + {@link #STANDARD_DIT_FILES} all exist, else the missing ones. */
+    /** Null if {@link #SHARED_FILES} + {@link #DMD2_2STEP_DIT_FILES} exist, else the missing ones. */
+    public static String missingDmd2DitFiles(File modelDir) {
+        return missing(modelDir, concat(SHARED_FILES, DMD2_2STEP_DIT_FILES));
+    }
+
+    /** Null if {@link #SHARED_FILES} + {@link #STANDARD_DIT_FILES} (or DMD2 2-step) all exist, else the missing ones. */
     public static String missingStandardDitFiles(File modelDir) {
+        if (new File(modelDir, "dit_dmd2_2step.qi21").isFile()) {
+            return missingDmd2DitFiles(modelDir);
+        }
         return missing(modelDir, concat(SHARED_FILES, STANDARD_DIT_FILES));
     }
 
