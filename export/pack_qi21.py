@@ -152,7 +152,7 @@ def main():
 
     t0 = time.time()
     reader = gguf.GGUFReader(args.gguf)
-    gt = {t.name: t for t in reader.tensors}
+    gt = {t.name.removeprefix("model.diffusion_model."): t for t in reader.tensors}
     lora_t, rank, scale = load_lora(args.lora)
     print(f"Packing {args.layers} layers ({args.quant.upper()} v{fmt_ver}) -> {args.out} (LoRA rank={rank}, scale={scale})", flush=True)
 

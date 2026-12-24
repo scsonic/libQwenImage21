@@ -96,7 +96,7 @@ public final class MainActivity extends Activity {
     };
 
     private static final ModelSpec[] SPECS_DIT_Q8 = {
-        new ModelSpec("dit_dmd2_2step_q8.qi21", "DiT DMD2 2-Step · 8-bit Q8 (.qi21)", 8_200_000_000L, false),
+        new ModelSpec("dit_dmd2_2step_q8.qi21", "DiT DMD2 2-Step · 8-bit Q8 (.qi21)", 8_190_578_688L, false),
     };
 
     private static final ModelSpec[] SPECS_TE_8B = {
@@ -114,15 +114,17 @@ public final class MainActivity extends Activity {
     };
 
     private static final ModelSpec[] SPECS_TE_4B = {
-        new ModelSpec("text_encoder_4b/llm.mnn.weight", "Qwen3-VL-4B Weights", 2_710_000_000L, false),
-        new ModelSpec("text_encoder_4b/llm.mnn", "Qwen3-VL-4B Graph", 600_000L, false),
-        new ModelSpec("text_encoder_4b/tokenizer.txt", "Qwen3-VL-4B Tokenizer", 3_200_000L, false),
-        new ModelSpec("text_encoder_4b/llm_config.json", "Qwen3-VL-4B LLM Config", 6_400L, false),
-        new ModelSpec("text_encoder_4b/te_config.json", "Qwen3-VL-4B TE Config", 260L, false),
+        new ModelSpec("text_encoder_4b/llm.mnn.weight", "Qwen3-VL-4B Weights", 2_709_972_658L, false),
+        new ModelSpec("text_encoder_4b/llm.mnn", "Qwen3-VL-4B Graph", 591_728L, false),
+        new ModelSpec("text_encoder_4b/tokenizer.txt", "Qwen3-VL-4B Tokenizer", 3_193_555L, false),
+        new ModelSpec("text_encoder_4b/llm_config.json", "Qwen3-VL-4B LLM Config", 6_446L, false),
+        new ModelSpec("text_encoder_4b/te_config.json", "Qwen3-VL-4B TE Config", 253L, false),
+        new ModelSpec("text_encoder_4b/te_llm_config.json", "Qwen3-VL-4B TE LLM Config", 6_436L, false),
         new ModelSpec("text_encoder_4b/proj_4b_to_8b.bin", "4B → 8B Output Projector (2560→4096)", 20_987_920L, false),
-        new ModelSpec("text_encoder_4b/visual.mnn.weight", "Qwen3-VL-4B Vision Weights (I2I)", 243_000_000L, true),
-        new ModelSpec("text_encoder_4b/visual.mnn", "Qwen3-VL-4B Vision Graph (I2I)", 500_000L, true),
+        new ModelSpec("text_encoder_4b/visual.mnn.weight", "Qwen3-VL-4B Vision Weights (I2I)", 242_953_564L, true),
+        new ModelSpec("text_encoder_4b/visual.mnn", "Qwen3-VL-4B Vision Graph (I2I)", 502_512L, true),
         new ModelSpec("text_encoder_4b/te_vl_config.json", "Qwen3-VL-4B VL Config (I2I)", 400L, true),
+        new ModelSpec("text_encoder_4b/te_vl_llm_config.json", "Qwen3-VL-4B VL LLM Config (I2I)", 6_396L, true),
     };
 
     private SharedPreferences prefs;
