@@ -82,6 +82,31 @@ def q4k_to_gpu_soa(raw_bytes, oc, ic):
     return q_packed, sm
 
 
+def q8_0_to_gpu_soa(tensor, oc, ic):
+    """Lossless Q8_0 (or fallback dequant->Q8_0) -> GPU-coalesced SoA:
+       q_packed  : uint8 [ic//32, oc, 32]  (int8 bit pattern, 2x uint4 per block)
+       scale_min : float16 [ic//32, oc, 2] (.x = scale, .y = 0)
+    """
+    kb = ic // 32
+    if tensor.tensor_type == gguf.GGMLQuantizationType.Q8_0:
+        b = np.ascontiguousarray(tensor.data).reshape(oc, kb, 34)
+        d = b[:, :, 0:2].copy().view(np.float16)[..., 0]            # [oc, kb]
+        qs = b[:, :, 2:34]                                          # [oc, kb, 32] uint8 (int8 bits)
+        q_packed = np.ascontiguousarray(qs.transpose(1, 0, 2), dtype=np.uint8)
+        sm = np.stack([d.T, np.zeros_like(d.T)], axis=-1).astype(np.float16)
+        return q_packed, np.ascontiguousarray(sm)
+    # Fallback: dequantize and symmetric Q8_0 quantize per 32-block
+    w = load_bf16_gguf(tensor).reshape(oc, kb, 32)
+    amax = np.max(np.abs(w), axis=-1)                               # [oc, kb]
+    scale = (amax / 127.0).astype(np.float32)
+    inv_s = np.where(scale > 0, 1.0 / scale, 0.0)
+    q = np.clip(np.round(w * inv_s[..., None]), -127, 127).astype(np.int8).view(np.uint8)
+    q_packed = np.ascontiguousarray(q.transpose(1, 0, 2), dtype=np.uint8)
+    d = scale.astype(np.float16)
+    sm = np.stack([d.T, np.zeros_like(d.T)], axis=-1).astype(np.float16)
+    return q_packed, np.ascontiguousarray(sm)
+
+
 def load_bf16_gguf(tensor):
     data = gguf.quants.dequantize(tensor.data, tensor.tensor_type)
     shape = [int(x) for x in reversed(tensor.shape.tolist())]
@@ -118,13 +143,18 @@ def main():
     ap.add_argument("--lora", default=os.path.join(HERE, "../models/dmd2_2step/pytorch_lora_weights_v1_5.safetensors"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--layers", type=int, default=32)
+    ap.add_argument("--quant", choices=["q4", "q8"], default="q4")
     args = ap.parse_args()
+
+    is_q8 = (args.quant == "q8")
+    q_bpb = 32 if is_q8 else 16
+    fmt_ver = 2 if is_q8 else 1
 
     t0 = time.time()
     reader = gguf.GGUFReader(args.gguf)
     gt = {t.name: t for t in reader.tensors}
     lora_t, rank, scale = load_lora(args.lora)
-    print(f"Packing {args.layers} layers -> {args.out} (LoRA rank={rank}, scale={scale})", flush=True)
+    print(f"Packing {args.layers} layers ({args.quant.upper()} v{fmt_ver}) -> {args.out} (LoRA rank={rank}, scale={scale})", flush=True)
 
     # 1. Build global blob
     global_items = [
@@ -155,17 +185,17 @@ def main():
     layer_shapes = [
         ("norm_q", HEAD_DIM * 4),
         ("norm_k", HEAD_DIM * 4),
-        ("to_q_q", (DIM // 32) * DIM * 16),
+        ("to_q_q", (DIM // 32) * DIM * q_bpb),
         ("to_q_sm", (DIM // 32) * DIM * 4),
-        ("to_k_q", (DIM // 32) * DIM * 16),
+        ("to_k_q", (DIM // 32) * DIM * q_bpb),
         ("to_k_sm", (DIM // 32) * DIM * 4),
-        ("to_v_q", (DIM // 32) * DIM * 16),
+        ("to_v_q", (DIM // 32) * DIM * q_bpb),
         ("to_v_sm", (DIM // 32) * DIM * 4),
-        ("to_out_q", (DIM // 32) * DIM * 16),
+        ("to_out_q", (DIM // 32) * DIM * q_bpb),
         ("to_out_sm", (DIM // 32) * DIM * 4),
-        ("gate_up_q", (DIM // 32) * (MLP * 2) * 16),
+        ("gate_up_q", (DIM // 32) * (MLP * 2) * q_bpb),
         ("gate_up_sm", (DIM // 32) * (MLP * 2) * 4),
-        ("mlp_out_q", (MLP // 32) * DIM * 16),
+        ("mlp_out_q", (MLP // 32) * DIM * q_bpb),
         ("mlp_out_sm", (MLP // 32) * DIM * 4),
         ("to_q_la", rank * DIM * 2),
         ("to_q_lb", DIM * rank * 2),
@@ -199,7 +229,7 @@ def main():
     hdr = struct.pack(
         "<8s8I4Q9Q22Q",
         b"QI21CL01",
-        1, args.layers, DIM, HEADS, HEAD_DIM, MLP, IN_CH, rank,
+        fmt_ver, args.layers, DIM, HEADS, HEAD_DIM, MLP, IN_CH, rank,
         global_offset, global_bytes, layers_offset, layer_stride,
         *global_offsets,
         *layer_offsets,
@@ -245,7 +275,10 @@ def main():
 
             for suffix, oc, ic, idx in q4_specs:
                 t = gt[f"transformer_blocks.{i}.{suffix}"]
-                qp, sm = q4k_to_gpu_soa(t.data, oc, ic)
+                if is_q8:
+                    qp, sm = q8_0_to_gpu_soa(t, oc, ic)
+                else:
+                    qp, sm = q4k_to_gpu_soa(t.data, oc, ic)
                 lbuf[layer_offsets[idx]:layer_offsets[idx] + qp.nbytes] = qp.tobytes()
                 lbuf[layer_offsets[idx + 1]:layer_offsets[idx + 1] + sm.nbytes] = sm.tobytes()
 

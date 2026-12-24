@@ -107,6 +107,90 @@ __kernel void gemm_q4_w4a16(
 }
 
 // -----------------------------------------------------------------------------
+// 1b. Zero-spill Register-Tiled 4x4 W8A16 GEMM (Adreno hardware mad() f16):
+//     Y[M, N] = X[M, K] @ W_q8^T
+//     Wq  : uint4 [K/32, N, 2]  (each 2 uint4s = 32 x int8 signed weights)
+//     Wsm : half2 [K/32, N]     (.x = scale, .y = 0)
+// -----------------------------------------------------------------------------
+#define QI21_STEP_Q8_WORD(u0, u1, u2, u3, cb) \
+    { \
+        const half4 x0 = X4[r0 * K4 + (cb)]; \
+        const half4 x1 = X4[r1 * K4 + (cb)]; \
+        const half4 x2 = X4[r2 * K4 + (cb)]; \
+        const half4 x3 = X4[r3 * K4 + (cb)]; \
+        half4 w; \
+        w = (half4)((half)(char)((u0) & 255u), (half)(char)((u1) & 255u), (half)(char)((u2) & 255u), (half)(char)((u3) & 255u)); \
+        d0 = mad((half4)(x0.x), w, d0); d1 = mad((half4)(x1.x), w, d1); d2 = mad((half4)(x2.x), w, d2); d3 = mad((half4)(x3.x), w, d3); \
+        w = (half4)((half)(char)(((u0) >> 8) & 255u), (half)(char)(((u1) >> 8) & 255u), (half)(char)(((u2) >> 8) & 255u), (half)(char)(((u3) >> 8) & 255u)); \
+        d0 = mad((half4)(x0.y), w, d0); d1 = mad((half4)(x1.y), w, d1); d2 = mad((half4)(x2.y), w, d2); d3 = mad((half4)(x3.y), w, d3); \
+        w = (half4)((half)(char)(((u0) >> 16) & 255u), (half)(char)(((u1) >> 16) & 255u), (half)(char)(((u2) >> 16) & 255u), (half)(char)(((u3) >> 16) & 255u)); \
+        d0 = mad((half4)(x0.z), w, d0); d1 = mad((half4)(x1.z), w, d1); d2 = mad((half4)(x2.z), w, d2); d3 = mad((half4)(x3.z), w, d3); \
+        w = (half4)((half)(char)(((u0) >> 24) & 255u), (half)(char)(((u1) >> 24) & 255u), (half)(char)(((u2) >> 24) & 255u), (half)(char)(((u3) >> 24) & 255u)); \
+        d0 = mad((half4)(x0.w), w, d0); d1 = mad((half4)(x1.w), w, d1); d2 = mad((half4)(x2.w), w, d2); d3 = mad((half4)(x3.w), w, d3); \
+    }
+
+__kernel void gemm_q8_w8a16(
+    __global const half4* restrict X4,
+    __global const uint4* restrict Wq,
+    const uint q_off_u4,
+    __global const half2* restrict Wsm,
+    const uint sm_off_h2,
+    __global half* restrict Y,
+    const int M,
+    const int N,
+    const int K)
+{
+    const int n0 = get_global_id(0) << 2;
+    const int m0 = get_global_id(1) << 2;
+    if (n0 >= N || m0 >= M) return;
+
+    const int K4 = K >> 2;
+    const int nblocks = K >> 5;
+    const int r0 = m0;
+    const int r1 = min(m0 + 1, M - 1);
+    const int r2 = min(m0 + 2, M - 1);
+    const int r3 = min(m0 + 3, M - 1);
+
+    float4 acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+
+    for (int kb = 0; kb < nblocks; ++kb) {
+        const uint wbase = (uint)kb * (uint)N + (uint)n0;
+        const float4 sc = (float4)(
+            (float)Wsm[sm_off_h2 + wbase + 0].x,
+            (float)Wsm[sm_off_h2 + wbase + 1].x,
+            (float)Wsm[sm_off_h2 + wbase + 2].x,
+            (float)Wsm[sm_off_h2 + wbase + 3].x);
+
+        const uint qb = q_off_u4 + wbase * 2u;
+        const uint4 a0 = Wq[qb + 0], b0 = Wq[qb + 1];
+        const uint4 a1 = Wq[qb + 2], b1 = Wq[qb + 3];
+        const uint4 a2 = Wq[qb + 4], b2 = Wq[qb + 5];
+        const uint4 a3 = Wq[qb + 6], b3 = Wq[qb + 7];
+
+        half4 d0 = (half4)(0.0h), d1 = (half4)(0.0h), d2 = (half4)(0.0h), d3 = (half4)(0.0h);
+        const int bx = kb << 3;
+        QI21_STEP_Q8_WORD(a0.x, a1.x, a2.x, a3.x, bx + 0);
+        QI21_STEP_Q8_WORD(a0.y, a1.y, a2.y, a3.y, bx + 1);
+        QI21_STEP_Q8_WORD(a0.z, a1.z, a2.z, a3.z, bx + 2);
+        QI21_STEP_Q8_WORD(a0.w, a1.w, a2.w, a3.w, bx + 3);
+        QI21_STEP_Q8_WORD(b0.x, b1.x, b2.x, b3.x, bx + 4);
+        QI21_STEP_Q8_WORD(b0.y, b1.y, b2.y, b3.y, bx + 5);
+        QI21_STEP_Q8_WORD(b0.z, b1.z, b2.z, b3.z, bx + 6);
+        QI21_STEP_Q8_WORD(b0.w, b1.w, b2.w, b3.w, bx + 7);
+
+        acc0 = mad(sc, convert_float4(d0), acc0);
+        acc1 = mad(sc, convert_float4(d1), acc1);
+        acc2 = mad(sc, convert_float4(d2), acc2);
+        acc3 = mad(sc, convert_float4(d3), acc3);
+    }
+
+    if (m0 + 0 < M) vstore4(convert_half4(acc0), 0, Y + (ulong)(m0 + 0) * N + n0);
+    if (m0 + 1 < M) vstore4(convert_half4(acc1), 0, Y + (ulong)(m0 + 1) * N + n0);
+    if (m0 + 2 < M) vstore4(convert_half4(acc2), 0, Y + (ulong)(m0 + 2) * N + n0);
+    if (m0 + 3 < M) vstore4(convert_half4(acc3), 0, Y + (ulong)(m0 + 3) * N + n0);
+}
+
+// -----------------------------------------------------------------------------
 // 2. Register-Tiled 4x4 FP16 GEMM (Adreno hardware mad() f16):
 //    Y[M, N] = (add ? Y[M, N] : 0) + X[M, K] @ W[N, K]^T
 //    Used for LoRA rank-32 A/B branches, txt_in, img_in, proj_out.

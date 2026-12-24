@@ -32,7 +32,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="2-Step OpenCL Layer Streaming"
+                android:text="2-Step OpenCL / Vulkan Layer Streaming"
                 android:textColor="#9CA3AF"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -90,7 +90,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="2dp"
-                        android:text="Runs Qwen-Image-2.1 distilled with DMD2 (Distribution Matching Distillation) in just 2 denoising steps using a native C++17 + OpenCL layer-by-layer streaming engine (~745 MiB DiT peak RAM, supports 256×256 up to native 1080p)."
+                        android:text="Runs Qwen-Image-2.1 distilled with DMD2 (Distribution Matching Distillation) in just 2 denoising steps using a native C++17 OpenCL / Vulkan layer-by-layer streaming engine (~745 MiB DiT peak RAM, shared .qi21 format for both OpenCL &amp; Vulkan)."
                         android:textColor="#4B5563"
                         android:textSize="13sp" />
 
@@ -126,6 +126,75 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- Settings & GPU Benchmark Card -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="#FFFFFF"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Settings · Compute Backend"
+                        android:textColor="#111827"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <RadioGroup
+                        android:id="@+id/rg_backend"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/rb_opencl"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="OpenCL (Fastest Adreno)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rb_vulkan"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Vulkan (Universal)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+                    </RadioGroup>
+
+                    <Button
+                        android:id="@+id/btn_run_benchmark"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="8dp"
+                        android:backgroundTint="#7C3AED"
+                        android:text="Run GEMM Micro-Benchmark (OpenCL vs Vulkan)"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/bench_result"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="#111827"
+                        android:fontFamily="monospace"
+                        android:padding="10dp"
+                        android:text="Tap above to compare OpenCL vs Vulkan W4A16 GEMM speed on this device."
+                        android:textColor="#34D399"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
                 <!-- Models & Download Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -146,7 +215,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Model Files"
+                            android:text="Models"
                             android:textColor="#111827"
                             android:textSize="16sp"
                             android:textStyle="bold" />
@@ -169,6 +238,83 @@
                         android:textColor="#6B7280"
                         android:textSize="12sp" />
 
+                    <!-- Category 1: Text Encoder (choose one) -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="1. Text Encoder (Choose One)"
+                        android:textColor="#1F2937"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <RadioGroup
+                        android:id="@+id/rg_text_encoder"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <RadioButton
+                            android:id="@+id/rb_te_8b"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="Qwen3-VL-8B (~5.4 GB · Native 4096-dim)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rb_te_4b"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Qwen3-VL-4B + 4B→8B Adapter (~3.0 GB · Lighter)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+                    </RadioGroup>
+
+                    <!-- Category 2: DiT DMD2 2-Step (choose one) -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="2. DiT DMD2 2-Step (.qi21 · OpenCL &amp; Vulkan · Choose One)"
+                        android:textColor="#1F2937"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <RadioGroup
+                        android:id="@+id/rg_dit_quant"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <RadioButton
+                            android:id="@+id/rb_dit_q4"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="4-bit Q4 (dit_dmd2_2step.qi21 · 4.4 GB)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rb_dit_q8"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="8-bit Q8 (dit_dmd2_2step_q8.qi21 · 7.6 GB)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+                    </RadioGroup>
+
+                    <!-- Category 3: Shared Small Files -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="3. Shared Small Files (~31 MB · Tiny VAE · Auto-included)"
+                        android:textColor="#4B5563"
+                        android:textSize="12sp" />
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -182,7 +328,7 @@
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#059669"
-                            android:text="Download Models"
+                            android:text="Download Selected Models"
                             android:textAllCaps="false"
                             android:textColor="#FFFFFF"
                             android:textSize="13sp" />
@@ -819,7 +965,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackground"
-            android:text="About &amp;\nModels"
+            android:text="Models &amp;\nSettings"
             android:textAllCaps="false"
             android:textSize="11sp"
             android:textStyle="bold" />

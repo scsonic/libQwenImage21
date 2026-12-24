@@ -5,7 +5,8 @@
 namespace qi21 {
 
 constexpr uint32_t kPageSize = 4096;
-constexpr uint32_t kFormatVersion = 1;
+constexpr uint32_t kFormatVersion = 1;    // Q4_K -> GPU-coalesced uint4 + half2
+constexpr uint32_t kFormatVersionQ8 = 2;  // Q8_0 -> GPU-coalesced 2x uint4 (int8) + half2
 
 enum GlobalIdx : int {
     G_TXT_NORM_W = 0,  // [4096] fp32 (+1.0 baked in)

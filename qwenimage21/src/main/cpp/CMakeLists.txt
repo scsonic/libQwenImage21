@@ -10,7 +10,10 @@ add_library(qwenimage21_jni SHARED
     qwenimage21_jni.cpp
     dit_cl/cl_loader.cpp
     dit_cl/ring_streamer.cpp
-    dit_cl/dit_engine.cpp)
+    dit_cl/dit_engine.cpp
+    dit_cl/vk_loader.cpp
+    dit_cl/vk_engine.cpp
+    dit_cl/gemm_bench.cpp)
 
 target_include_directories(qwenimage21_jni PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/include

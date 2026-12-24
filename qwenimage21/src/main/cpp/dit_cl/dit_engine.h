@@ -102,6 +102,7 @@ private:
     // OpenCL program & kernels
     cl_program program_ = nullptr;
     cl_kernel k_gemm_q4_ = nullptr;
+    cl_kernel k_gemm_q8_ = nullptr;
     cl_kernel k_gemm_fp16_ = nullptr;
     cl_kernel k_layernorm_mod_ = nullptr;
     cl_kernel k_rmsnorm_rope_ = nullptr;

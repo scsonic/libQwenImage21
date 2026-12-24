@@ -28,6 +28,9 @@ bool ClApi::load() {
         "/system/lib64/libOpenCL.so",
         "libOpenCL.so",
         "libOpenCL.so.1",
+        "/vendor/lib64/egl/libGLES_mali.so",
+        "/system/vendor/lib64/egl/libGLES_mali.so",
+        "libGLES_mali.so",
     };
 #endif
     for (const char* p : paths) {

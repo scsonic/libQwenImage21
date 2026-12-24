@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -20,6 +21,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -83,22 +86,49 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static final ModelSpec[] MODEL_SPECS = {
-        new ModelSpec("dit_dmd2_2step.qi21", "DMD2 2-Step DiT (OpenCL Streaming)", 4_700_917_760L, false),
-        new ModelSpec("text_encoder/llm.mnn.weight", "Qwen3-VL-8B Text Encoder Weights", 4_732_532_162L, false),
-        new ModelSpec("text_encoder/embeddings_int4.bin", "Qwen3-VL Embeddings", 388_956_160L, false),
-        new ModelSpec("text_encoder/llm.mnn", "Qwen3-VL Graph", 591_728L, false),
-        new ModelSpec("text_encoder/tokenizer.txt", "Tokenizer", 3_193_555L, false),
-        new ModelSpec("text_encoder/llm_config.json", "LLM Config", 6_436L, false),
-        new ModelSpec("text_encoder/te_config.json", "Text Encoder Config", 253L, false),
-        new ModelSpec("text_encoder/te_llm_config.json", "Text Encoder LLM Config", 6_426L, false),
+    private static final ModelSpec[] SPECS_SHARED = {
         new ModelSpec("vae_decoder_tiny.mnn", "Tiny VAE Decoder (TAEQI2.1)", 15_314_004L, false),
         new ModelSpec("vae_encoder_tiny.mnn", "Tiny VAE Encoder (TAEQI2.1)", 15_314_132L, false),
-        new ModelSpec("text_encoder/visual.mnn.weight", "Vision Tower Weights (I2I Edit)", 326_728_744L, true),
-        new ModelSpec("text_encoder/visual.mnn", "Vision Tower Graph (I2I Edit)", 562_048L, true),
-        new ModelSpec("text_encoder/te_vl_config.json", "VL Config (I2I Edit)", 400L, true),
-        new ModelSpec("text_encoder/te_vl_llm_config.json", "VL LLM Config (I2I Edit)", 6_386L, true),
     };
+
+    private static final ModelSpec[] SPECS_DIT_Q4 = {
+        new ModelSpec("dit_dmd2_2step.qi21", "DiT DMD2 2-Step · 4-bit Q4 (.qi21)", 4_700_917_760L, false),
+    };
+
+    private static final ModelSpec[] SPECS_DIT_Q8 = {
+        new ModelSpec("dit_dmd2_2step_q8.qi21", "DiT DMD2 2-Step · 8-bit Q8 (.qi21)", 8_200_000_000L, false),
+    };
+
+    private static final ModelSpec[] SPECS_TE_8B = {
+        new ModelSpec("text_encoder/llm.mnn.weight", "Qwen3-VL-8B Weights", 4_732_532_162L, false),
+        new ModelSpec("text_encoder/embeddings_int4.bin", "Qwen3-VL-8B Embeddings", 388_956_160L, false),
+        new ModelSpec("text_encoder/llm.mnn", "Qwen3-VL-8B Graph", 591_728L, false),
+        new ModelSpec("text_encoder/tokenizer.txt", "Qwen3-VL-8B Tokenizer", 3_193_555L, false),
+        new ModelSpec("text_encoder/llm_config.json", "Qwen3-VL-8B LLM Config", 6_436L, false),
+        new ModelSpec("text_encoder/te_config.json", "Qwen3-VL-8B TE Config", 253L, false),
+        new ModelSpec("text_encoder/te_llm_config.json", "Qwen3-VL-8B TE LLM Config", 6_426L, false),
+        new ModelSpec("text_encoder/visual.mnn.weight", "Qwen3-VL-8B Vision Weights (I2I)", 326_728_744L, true),
+        new ModelSpec("text_encoder/visual.mnn", "Qwen3-VL-8B Vision Graph (I2I)", 562_048L, true),
+        new ModelSpec("text_encoder/te_vl_config.json", "Qwen3-VL-8B VL Config (I2I)", 400L, true),
+        new ModelSpec("text_encoder/te_vl_llm_config.json", "Qwen3-VL-8B VL LLM Config (I2I)", 6_386L, true),
+    };
+
+    private static final ModelSpec[] SPECS_TE_4B = {
+        new ModelSpec("text_encoder_4b/llm.mnn.weight", "Qwen3-VL-4B Weights", 2_710_000_000L, false),
+        new ModelSpec("text_encoder_4b/llm.mnn", "Qwen3-VL-4B Graph", 600_000L, false),
+        new ModelSpec("text_encoder_4b/tokenizer.txt", "Qwen3-VL-4B Tokenizer", 3_200_000L, false),
+        new ModelSpec("text_encoder_4b/llm_config.json", "Qwen3-VL-4B LLM Config", 6_400L, false),
+        new ModelSpec("text_encoder_4b/te_config.json", "Qwen3-VL-4B TE Config", 260L, false),
+        new ModelSpec("text_encoder_4b/proj_4b_to_8b.bin", "4B → 8B Output Projector (2560→4096)", 20_987_920L, false),
+        new ModelSpec("text_encoder_4b/visual.mnn.weight", "Qwen3-VL-4B Vision Weights (I2I)", 243_000_000L, true),
+        new ModelSpec("text_encoder_4b/visual.mnn", "Qwen3-VL-4B Vision Graph (I2I)", 500_000L, true),
+        new ModelSpec("text_encoder_4b/te_vl_config.json", "Qwen3-VL-4B VL Config (I2I)", 400L, true),
+    };
+
+    private SharedPreferences prefs;
+    private boolean useVulkan = false;
+    private boolean useDitQ8 = false;
+    private boolean useTextEncoder4B = false;
 
     private File modelDir;
     private File refCacheDir;
@@ -110,14 +140,17 @@ public final class MainActivity extends Activity {
     private Button navAbout, navT2I, navI2I, navQueue;
     private TextView headerStatus;
 
-    // Tab 1: About & Models
-    private TextView modelsSummary, deviceInfo, dlFileLabel, dlPercentLabel;
-    private Button btnDownloadModels;
+    // Tab 1: Models & Settings
+    private TextView modelsSummary, deviceInfo, dlFileLabel, dlPercentLabel, benchResult;
+    private Button btnDownloadModels, btnRunBenchmark;
+    private RadioGroup rgBackend, rgTextEncoder, rgDitQuant;
+    private RadioButton rbOpencl, rbVulkan, rbTe8b, rbTe4b, rbDitQ4, rbDitQ8;
     private View dlProgressBox;
     private ProgressBar dlProgressBar;
     private LinearLayout modelFileList;
     private ModelDownloader downloader;
     private boolean downloading = false;
+    private boolean benchmarking = false;
 
     // Tab 2: T2I
     private EditText t2iPrompt, t2iSeed, t2iCustomW, t2iCustomH;
@@ -150,7 +183,13 @@ public final class MainActivity extends Activity {
         refCacheDir = new File(base, "refs");
         refCacheDir.mkdirs();
 
+        prefs = getSharedPreferences("qi21_settings", MODE_PRIVATE);
+        useVulkan = prefs.getBoolean("use_vulkan", false);
+        useDitQ8 = prefs.getBoolean("use_dit_q8", false);
+        useTextEncoder4B = prefs.getBoolean("use_te_4b", false);
+
         queue = new JobQueueManager(this, modelDir);
+        queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
         queue.setListener(this::refreshQueueUI);
 
         bindViews();
@@ -187,6 +226,17 @@ public final class MainActivity extends Activity {
         modelsSummary = findViewById(R.id.models_summary);
         deviceInfo = findViewById(R.id.device_info);
         btnDownloadModels = findViewById(R.id.btn_download_models);
+        btnRunBenchmark = findViewById(R.id.btn_run_benchmark);
+        benchResult = findViewById(R.id.bench_result);
+        rgBackend = findViewById(R.id.rg_backend);
+        rbOpencl = findViewById(R.id.rb_opencl);
+        rbVulkan = findViewById(R.id.rb_vulkan);
+        rgTextEncoder = findViewById(R.id.rg_text_encoder);
+        rbTe8b = findViewById(R.id.rb_te_8b);
+        rbTe4b = findViewById(R.id.rb_te_4b);
+        rgDitQuant = findViewById(R.id.rg_dit_quant);
+        rbDitQ4 = findViewById(R.id.rb_dit_q4);
+        rbDitQ8 = findViewById(R.id.rb_dit_q8);
         dlProgressBox = findViewById(R.id.dl_progress_box);
         dlFileLabel = findViewById(R.id.dl_file_label);
         dlPercentLabel = findViewById(R.id.dl_percent_label);
@@ -257,6 +307,63 @@ public final class MainActivity extends Activity {
                 startModelDownload();
             }
         });
+
+        rbVulkan.setChecked(useVulkan);
+        rbOpencl.setChecked(!useVulkan);
+        rbTe4b.setChecked(useTextEncoder4B);
+        rbTe8b.setChecked(!useTextEncoder4B);
+        rbDitQ8.setChecked(useDitQ8);
+        rbDitQ4.setChecked(!useDitQ8);
+
+        rgBackend.setOnCheckedChangeListener((g, id) -> {
+            useVulkan = (id == R.id.rb_vulkan);
+            prefs.edit().putBoolean("use_vulkan", useVulkan).apply();
+            queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
+            Toast.makeText(this, "Backend: " + (useVulkan ? "Vulkan Compute" : "OpenCL"), Toast.LENGTH_SHORT).show();
+        });
+        rgTextEncoder.setOnCheckedChangeListener((g, id) -> {
+            useTextEncoder4B = (id == R.id.rb_te_4b);
+            prefs.edit().putBoolean("use_te_4b", useTextEncoder4B).apply();
+            queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
+            refreshModelStatus();
+        });
+        rgDitQuant.setOnCheckedChangeListener((g, id) -> {
+            useDitQ8 = (id == R.id.rb_dit_q8);
+            prefs.edit().putBoolean("use_dit_q8", useDitQ8).apply();
+            queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
+            refreshModelStatus();
+        });
+
+        btnRunBenchmark.setOnClickListener(v -> {
+            if (benchmarking) return;
+            benchmarking = true;
+            btnRunBenchmark.setEnabled(false);
+            btnRunBenchmark.setText("Running GEMM Benchmark...");
+            benchResult.setText("Running W4A16 GEMM (1024×12288×4096) on OpenCL & Vulkan...\nPlease wait ~3 seconds.");
+            new Thread(() -> {
+                String out;
+                try {
+                    out = QwenImage21.benchmarkGemm();
+                } catch (Throwable t) {
+                    out = "Benchmark error: " + t.getMessage();
+                }
+                String finalOut = out;
+                runOnUiThread(() -> {
+                    benchmarking = false;
+                    btnRunBenchmark.setEnabled(true);
+                    btnRunBenchmark.setText("Run GEMM Micro-Benchmark (OpenCL vs Vulkan)");
+                    benchResult.setText(finalOut);
+                });
+            }, "Qi21Bench").start();
+        });
+    }
+
+    private List<ModelSpec> activeModelSpecs() {
+        List<ModelSpec> list = new ArrayList<>();
+        java.util.Collections.addAll(list, useDitQ8 ? SPECS_DIT_Q8 : SPECS_DIT_Q4);
+        java.util.Collections.addAll(list, useTextEncoder4B ? SPECS_TE_4B : SPECS_TE_8B);
+        java.util.Collections.addAll(list, SPECS_SHARED);
+        return list;
     }
 
     private void openUrl(String url) {
@@ -268,26 +375,27 @@ public final class MainActivity extends Activity {
     }
 
     private boolean hasAllT2IModels() {
-        for (ModelSpec s : MODEL_SPECS) {
+        for (ModelSpec s : activeModelSpecs()) {
             if (!s.forEditOnly && !new File(modelDir, s.path).isFile()) return false;
         }
         return true;
     }
 
     private boolean hasAllI2IModels() {
-        for (ModelSpec s : MODEL_SPECS) {
+        for (ModelSpec s : activeModelSpecs()) {
             if (!new File(modelDir, s.path).isFile()) return false;
         }
         return true;
     }
 
     private void refreshModelStatus() {
+        List<ModelSpec> specs = activeModelSpecs();
         int present = 0;
         long bytesOnDisk = 0;
         long totalExpected = 0;
         modelFileList.removeAllViews();
 
-        for (ModelSpec s : MODEL_SPECS) {
+        for (ModelSpec s : specs) {
             File f = new File(modelDir, s.path);
             boolean ok = f.isFile() && f.length() > 0;
             if (ok) {
@@ -347,7 +455,7 @@ public final class MainActivity extends Activity {
 
         boolean t2iReady = hasAllT2IModels();
         boolean i2iReady = hasAllI2IModels();
-        modelsSummary.setText(present + " / " + MODEL_SPECS.length + " ready (" + formatSize(bytesOnDisk) + ")");
+        modelsSummary.setText(present + " / " + specs.size() + " ready (" + formatSize(bytesOnDisk) + ")");
         modelsSummary.setTextColor(i2iReady ? Color.parseColor("#059669") : Color.parseColor("#D97706"));
 
         int freeRamMb = QwenImage21.availableMemoryMB();
@@ -369,7 +477,7 @@ public final class MainActivity extends Activity {
 
     private void startModelDownload() {
         List<String> missing = new ArrayList<>();
-        for (ModelSpec s : MODEL_SPECS) {
+        for (ModelSpec s : activeModelSpecs()) {
             if (!new File(modelDir, s.path).isFile()) missing.add(s.path);
         }
         if (missing.isEmpty()) {

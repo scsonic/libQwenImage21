@@ -1,9 +1,10 @@
-// JNI bridge for com.scsonic.qwenimage21.QwenImage21 -> MNN QwenImage21Diffusion + native OpenCL Streaming DiT.
+// JNI bridge for com.scsonic.qwenimage21.QwenImage21 -> MNN QwenImage21Diffusion + native OpenCL/Vulkan Streaming DiT.
 #include <jni.h>
 #include <android/log.h>
 #include <sys/stat.h>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -17,6 +18,8 @@
 #include <cv/cv.hpp>
 #include "diffusion/qwen_image21_diffusion.hpp"
 #include "dit_cl/dit_engine.h"
+#include "dit_cl/vk_engine.h"
+#include "dit_cl/gemm_bench.h"
 
 using namespace MNN::DIFFUSION;
 
@@ -28,6 +31,9 @@ namespace {
 struct Handle {
     std::string modelDir;
     bool useGpu = true;
+    bool useVulkan = false;
+    bool useDitQ8 = false;
+    bool useTextEncoder4B = false;
     std::unique_ptr<Diffusion> model;
     QwenImage21Diffusion* qwen = nullptr;  // same object, typed
     std::mutex mutex;
@@ -54,34 +60,153 @@ void generateGaussianNoise(std::vector<float>& out, int seed) {
     for (float& v : out) v = dist(rng);
 }
 
-bool runStreamingDmd2T2I(Handle* handle, const std::string& qi21Path, const std::string& prompt,
-                         const std::string& outputPng, int seed, int width, int height,
-                         std::function<void(int)> cb) {
+inline float fp16ToF32(uint16_t h) {
+    uint32_t s = (uint32_t)(h >> 15) << 31;
+    uint32_t e = (h >> 10) & 0x1F;
+    uint32_t m = h & 0x3FF;
+    uint32_t f;
+    if (e == 0) {
+        if (m == 0) f = s;
+        else { e = 1; while ((m & 0x400) == 0) { m <<= 1; e--; } m &= 0x3FF; f = s | ((e + 112) << 23) | (m << 13); }
+    } else if (e == 31) f = s | 0x7F800000 | (m << 13);
+    else f = s | ((e + 112) << 23) | (m << 13);
+    float out; memcpy(&out, &f, 4); return out;
+}
+
+// Projects Qwen3-VL-4B hidden states [L, in_dim(2560)] -> Qwen3-VL-8B space [L, out_dim(4096)]
+// using learned linear adapter file `proj_4b_to_8b.bin`:
+//   Header: char magic[4]="Q4B8", uint32 in_dim, uint32 out_dim, uint32 reserved
+//   Body:   uint16 W[out_dim, in_dim] (fp16), float b[out_dim] (fp32)
+bool project4BTo8B(const std::string& projPath, const float* src, int L, int inDim,
+                   std::vector<float>& dst, std::string& err) {
+    std::ifstream f(projPath, std::ios::binary);
+    if (!f) { err = "Missing 4B->8B projector: " + projPath; return false; }
+    char magic[4] = {};
+    uint32_t dims[3] = {};
+    f.read(magic, 4);
+    f.read(reinterpret_cast<char*>(dims), 12);
+    if (!f || memcmp(magic, "Q4B8", 4) != 0 || (int)dims[0] != inDim || dims[1] != 4096) {
+        err = "Invalid 4B->8B projector header";
+        return false;
+    }
+    const int outDim = 4096;
+    std::vector<uint16_t> W((size_t)outDim * inDim);
+    std::vector<float> b(outDim);
+    f.read(reinterpret_cast<char*>(W.data()), W.size() * sizeof(uint16_t));
+    f.read(reinterpret_cast<char*>(b.data()), b.size() * sizeof(float));
+    if (!f) { err = "Truncated 4B->8B projector"; return false; }
+
+    dst.resize((size_t)L * outDim);
+    for (int t = 0; t < L; ++t) {
+        const float* x = src + (size_t)t * inDim;
+        float* y = dst.data() + (size_t)t * outDim;
+        for (int o = 0; o < outDim; ++o) {
+            const uint16_t* wp = W.data() + (size_t)o * inDim;
+            float acc = b[o];
+#if defined(__ARM_FP16_FORMAT_IEEE)
+            const __fp16* wh = reinterpret_cast<const __fp16*>(wp);
+            for (int k = 0; k < inDim; ++k) acc += x[k] * (float)wh[k];
+#else
+            for (int k = 0; k < inDim; ++k) acc += x[k] * fp16ToF32(wp[k]);
+#endif
+            y[o] = acc;
+        }
+    }
+    return true;
+}
+
+// Encodes text prompt using Qwen3-VL-4B (MNN) and projects 2560 -> 4096 via proj_4b_to_8b.bin
+bool encodeText4B(const std::string& modelDir, const std::string& prompt,
+                  std::vector<float>& out4096, int& outL, std::string& err) {
+    constexpr int kDropIdx = 14;
+    const char* kSysPrompt = "Comprehend and analyze the provided prompt.";
+    std::string teDir = modelDir + "/text_encoder_4b";
+    std::string cfg = teDir + "/te_config.json";
+    if (!fileExists(cfg)) { err = "Missing Qwen3-VL-4B config: " + cfg; return false; }
+
+    std::shared_ptr<MNN::Transformer::Llm> te(MNN::Transformer::Llm::createLLM(cfg), MNN::Transformer::Llm::destroy);
+    if (!te) { err = "Cannot create Qwen3-VL-4B encoder"; return false; }
+    te->set_config("{\"backend_type\":\"cpu\",\"thread_num\":4}");
+    if (!te->load()) { err = "Qwen3-VL-4B load failed"; return false; }
+
+    std::string fullPrompt = std::string("<|im_start|>system\n") + kSysPrompt + "<|im_end|>\n<|im_start|>user\n" +
+                             prompt + "<|im_end|>\n<|im_start|>assistant\n";
+    auto ids = te->tokenizer_encode(fullPrompt);
+    if ((int)ids.size() <= kDropIdx || te->forward(ids) == nullptr) {
+        err = "Qwen3-VL-4B forward failed";
+        return false;
+    }
+    std::vector<float> hidden2560;
+    int inDim = 2560;
+    {
+        auto outs = te->getOutputs();
+        if (outs.empty()) { err = "Qwen3-VL-4B returned no outputs"; return false; }
+        // Use the last hidden-state output (dimension [1, T, 2560])
+        MNN::Express::VARP hvar;
+        for (int i = (int)outs.size() - 1; i >= 0; --i) {
+            auto info = outs[i]->getInfo();
+            if (info && info->dim.size() == 3 && info->dim[2] >= 2048) {
+                hvar = MNN::Express::_Convert(outs[i], MNN::Express::NCHW);
+                inDim = info->dim[2];
+                break;
+            }
+        }
+        if (!hvar.get()) { err = "Cannot find 4B hidden state output"; return false; }
+        int T = hvar->getInfo()->dim[1];
+        outL = T - kDropIdx;
+        hidden2560.resize((size_t)outL * inDim);
+        memcpy(hidden2560.data(), hvar->readMap<float>() + (size_t)kDropIdx * inDim, hidden2560.size() * 4);
+        outs.clear();
+        te->reset();
+    }
+    te.reset();
+    return project4BTo8B(teDir + "/proj_4b_to_8b.bin", hidden2560.data(), outL, inDim, out4096, err);
+}
+
+template <typename DitEngineT>
+bool runStreamingDmd2T2IImpl(Handle* handle, const std::string& qi21Path, const std::string& prompt,
+                             const std::string& outputPng, int seed, int width, int height,
+                             std::function<void(int)> cb) {
     int w = std::max(32, ((width > 0 ? width : 512) / 32) * 32);
     int h = std::max(32, ((height > 0 ? height : 512) / 32) * 32);
     int latW = w / 16, latH = h / 16, N = latW * latH;
-    handle->qwen->setImageSize(w, h);
 
-    // 1. Encode prompt with MNN Qwen3-VL-8B (unloads automatically after forward)
+    // 1. Encode prompt with selected Text Encoder (Qwen3-VL-8B or Qwen3-VL-4B + projector)
     if (cb) cb(2);
-    auto textHidden = handle->qwen->encodePrompt(prompt);
-    if (textHidden.get() == nullptr) {
-        handle->errorCode = QwenImage21Diffusion::kRuntimeError;
-        handle->error = "Text encoder failed";
-        return false;
+    int L = 0;
+    std::vector<float> textHost;
+    if (handle->useTextEncoder4B && fileExists(handle->modelDir + "/text_encoder_4b/llm.mnn.weight")) {
+        LOGI("Encoding prompt with Qwen3-VL-4B + 4B->8B projector");
+        if (!encodeText4B(handle->modelDir, prompt, textHost, L, handle->error)) {
+            handle->errorCode = QwenImage21Diffusion::kRuntimeError;
+            return false;
+        }
+    } else {
+        if (!handle->qwen) {
+            handle->errorCode = QwenImage21Diffusion::kModelError;
+            handle->error = "Qwen3-VL-8B text encoder not loaded";
+            return false;
+        }
+        handle->qwen->setImageSize(w, h);
+        auto textHidden = handle->qwen->encodePrompt(prompt);
+        if (textHidden.get() == nullptr) {
+            handle->errorCode = QwenImage21Diffusion::kRuntimeError;
+            handle->error = "Text encoder failed";
+            return false;
+        }
+        L = textHidden->getInfo()->dim[1];
+        textHost.resize((size_t)L * 4096);
+        memcpy(textHost.data(), textHidden->readMap<float>(), textHost.size() * sizeof(float));
+        textHidden = nullptr;
     }
-    auto info = textHidden->getInfo();
-    int L = info->dim[1];
-    std::vector<float> textHost((size_t)L * 4096);
-    memcpy(textHost.data(), textHidden->readMap<float>(), textHost.size() * sizeof(float));
-    textHidden = nullptr;
     if (cb) cb(15);
 
-    // 2. Run native OpenCL Layer-by-Layer Streaming DiT (DMD2 2-step, ~746 MiB peak RSS)
-    qi21::Qi21Engine dit;
+    // 2. Run native OpenCL or Vulkan Layer-by-Layer Streaming DiT (DMD2 2-step, Q4 or Q8)
+    DitEngineT dit;
     if (!dit.load(qi21Path, false)) {
         handle->errorCode = QwenImage21Diffusion::kModelError;
-        handle->error = "Failed to load OpenCL streaming DiT: " + qi21Path;
+        handle->error = std::string("Failed to load ") + (handle->useVulkan ? "Vulkan" : "OpenCL") +
+                        " streaming DiT: " + qi21Path;
         return false;
     }
 
@@ -104,7 +229,8 @@ bool runStreamingDmd2T2I(Handle* handle, const std::string& qi21Path, const std:
         handle->error = "Streaming DiT prefix pass failed";
         return false;
     }
-    LOGI("Streaming DMD2 prefix P=%d: %.1f ms (peak RSS %.0f MiB)", L, tmPre.total_ms, tmPre.peak_rss_mb);
+    LOGI("Streaming DMD2 (%s, v%u) prefix P=%d: %.1f ms (peak RSS %.0f MiB)",
+         handle->useVulkan ? "Vulkan" : "OpenCL", dit.header().version, L, tmPre.total_ms, tmPre.peak_rss_mb);
     if (cb) cb(25);
 
     std::vector<float> noise((size_t)N * 64);
@@ -116,7 +242,7 @@ bool runStreamingDmd2T2I(Handle* handle, const std::string& qi21Path, const std:
         cosTab.data() + (size_t)L * 64, sinTab.data() + (size_t)L * 64,
         pk, pv, L, latents,
         [&](int stepIdx, double ms) {
-            LOGI("Streaming DMD2 step %d/2: %.1f ms", stepIdx + 1, ms);
+            LOGI("Streaming DMD2 (%s) step %d/2: %.1f ms", handle->useVulkan ? "Vulkan" : "OpenCL", stepIdx + 1, ms);
             if (cb) cb(stepIdx == 0 ? 60 : 90);
         });
     dit.unload();
@@ -128,9 +254,9 @@ bool runStreamingDmd2T2I(Handle* handle, const std::string& qi21Path, const std:
 
     // 3. Decode latents [N, 64] -> [1, 64, latH, latW] with Tiny VAE directly (supports ANY resolution!)
     std::vector<float> nchw((size_t)64 * N);
-    for (int n = 0; n < N; ++n) {
+    for (int n = 0; n < N; ++n)
         for (int c = 0; c < 64; ++c) nchw[(size_t)c * N + n] = latents[(size_t)n * 64 + c];
-    }
+
     MNN::ScheduleConfig sc;
     MNN::BackendConfig bc;
     sc.type = MNN_FORWARD_CPU;
@@ -169,9 +295,10 @@ bool runStreamingDmd2T2I(Handle* handle, const std::string& qi21Path, const std:
     return true;
 }
 
-bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std::string& prompt,
-                          const std::string& inputImagesJoined, const std::string& outputPng,
-                          int seed, int reqW, int reqH, std::function<void(int)> cb) {
+template <typename DitEngineT>
+bool runStreamingDmd2EditImpl(Handle* handle, const std::string& qi21Path, const std::string& prompt,
+                              const std::string& inputImagesJoined, const std::string& outputPng,
+                              int seed, int reqW, int reqH, std::function<void(int)> cb) {
     using namespace CV;
     constexpr int kDim = 4096;
     constexpr int kDropIdx = 14;
@@ -179,7 +306,6 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     const char* kSysPrompt = "Comprehend and analyze the provided prompt.";
     const char* kTeOut = "/Add_182_output_0";
 
-    // Split pipe-delimited reference image paths (1 to 5 images)
     std::vector<std::string> paths;
     size_t start = 0;
     while (start <= inputImagesJoined.size() && paths.size() < 5) {
@@ -200,7 +326,6 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     int outH = std::max(32, ((reqH > 0 ? reqH : outW) / 32) * 32);
     int outLatW = outW / 16, outLatH = outH / 16, outN = outLatW * outLatH;
 
-    // When multiple references are given, scale each ref's pixel area so total condition tokens stay fast & bounded
     double refAreaScale = (paths.size() == 1) ? 1.0 : std::max(0.25, 1.0 / (double)paths.size());
     struct RefItem { MNN::Express::VARP bgr, rgb; int w, h, hc, wc, nc; };
     std::vector<RefItem> refs;
@@ -226,9 +351,11 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     }
 
     if (cb) cb(2);
-    std::string cfg = handle->modelDir + "/text_encoder/te_vl_config.json";
+    bool use4B = handle->useTextEncoder4B && fileExists(handle->modelDir + "/text_encoder_4b/llm.mnn.weight");
+    std::string teSub = use4B ? "/text_encoder_4b" : "/text_encoder";
+    std::string cfg = handle->modelDir + teSub + "/te_vl_config.json";
     std::shared_ptr<MNN::Transformer::Llm> te(MNN::Transformer::Llm::createLLM(cfg), MNN::Transformer::Llm::destroy);
-    if (!te) { handle->error = "Cannot create VL encoder"; return false; }
+    if (!te) { handle->error = "Cannot create VL encoder: " + cfg; return false; }
     te->set_config("{\"backend_type\":\"cpu\",\"thread_num\":4}");
     if (!te->load()) { handle->error = "VL encoder load failed"; return false; }
 
@@ -251,21 +378,46 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     std::vector<char> isPad;
     {
         auto outs = te->getOutputs();
-        int idx = te->getOutputIndex(kTeOut);
-        auto hidden = MNN::Express::_Convert(outs[idx], MNN::Express::NCHW);
+        MNN::Express::VARP hidden;
+        int inDim = kDim;
+        if (!use4B) {
+            int idx = te->getOutputIndex(kTeOut);
+            hidden = MNN::Express::_Convert(outs[idx], MNN::Express::NCHW);
+        } else {
+            for (int i = (int)outs.size() - 1; i >= 0; --i) {
+                auto info = outs[i]->getInfo();
+                if (info && info->dim.size() == 3 && info->dim[2] >= 2048) {
+                    hidden = MNN::Express::_Convert(outs[i], MNN::Express::NCHW);
+                    inDim = info->dim[2];
+                    break;
+                }
+            }
+        }
+        if (!hidden.get()) { handle->error = "VL encoder hidden state missing"; return false; }
         int T = hidden->getInfo()->dim[1];
         L = T - kDropIdx;
-        textFull.resize((size_t)L * kDim);
-        memcpy(textFull.data(), hidden->readMap<float>() + (size_t)kDropIdx * kDim, textFull.size() * 4);
         isPad.resize(L);
         for (int i = 0; i < L; ++i) isPad[i] = (ids[kDropIdx + i] == kImagePadId);
-        outs.clear();
-        te->reset();
+        if (use4B && inDim != kDim) {
+            std::vector<float> raw((size_t)L * inDim);
+            memcpy(raw.data(), hidden->readMap<float>() + (size_t)kDropIdx * inDim, raw.size() * 4);
+            outs.clear();
+            te->reset();
+            te.reset();
+            if (!project4BTo8B(handle->modelDir + "/text_encoder_4b/proj_4b_to_8b.bin",
+                               raw.data(), L, inDim, textFull, handle->error)) {
+                return false;
+            }
+        } else {
+            textFull.resize((size_t)L * kDim);
+            memcpy(textFull.data(), hidden->readMap<float>() + (size_t)kDropIdx * kDim, textFull.size() * 4);
+            outs.clear();
+            te->reset();
+            te.reset();
+        }
     }
-    te.reset();
     if (cb) cb(12);
 
-    // Tiny VAE encode all reference images
     MNN::ScheduleConfig sc;
     MNN::BackendConfig bc;
     sc.type = MNN_FORWARD_CPU;
@@ -287,7 +439,7 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
         if (!enc) { handle->error = "Failed to load vae_encoder_tiny.mnn"; return false; }
         for (size_t r = 0; r < refs.size(); ++r) {
             int rw = refs[r].w, rh = refs[r].h, rn = refs[r].nc;
-            const uint8_t* sp = refs[r].rgb->readMap<uint8_t>();
+            const uint8_t* sp = refs[r].rgb->template readMap<uint8_t>();
             std::vector<float> rgba((size_t)4 * rh * rw);
             for (int i = 0; i < rh * rw; ++i) {
                 for (int c = 0; c < 3; ++c) rgba[(size_t)c * rh * rw + i] = sp[i * 3 + c] / 127.5f - 1.0f;
@@ -306,7 +458,6 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     }
     if (cb) cb(15);
 
-    // Build segment layout [text][ref1][text][ref2]...[text]
     std::vector<int> padPos;
     for (int i = 0; i < L; ++i) if (isPad[i]) padPos.push_back(i);
     int expectedSlots = 0;
@@ -337,7 +488,7 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     }
     textFull.clear(); textFull.shrink_to_fit();
 
-    qi21::Qi21Engine dit;
+    DitEngineT dit;
     if (!dit.load(qi21Path, false)) { handle->error = "Failed to load streaming DiT"; return false; }
     std::vector<uint16_t> txtH;
     dit.embedText(textRows.data(), textLen, txtH);
@@ -380,7 +531,6 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
         handle->error = "Streaming Edit prefix failed";
         return false;
     }
-    LOGI("Streaming DMD2 Edit (%zu refs) prefix P=%d: %.1f ms", refs.size(), P, tmPre.total_ms);
     if (cb) cb(30);
 
     std::vector<float> noise((size_t)outN * 64);
@@ -391,7 +541,7 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
         cosTab.data() + (size_t)P * 64, sinTab.data() + (size_t)P * 64,
         pk, pv, P, latents,
         [&](int stepIdx, double ms) {
-            LOGI("Streaming DMD2 Edit step %d/2: %.1f ms", stepIdx + 1, ms);
+            LOGI("Streaming DMD2 Edit (%s) step %d/2: %.1f ms", handle->useVulkan ? "Vulkan" : "OpenCL", stepIdx + 1, ms);
             if (cb) cb(stepIdx == 0 ? 62 : 92);
         });
     dit.unload();
@@ -413,6 +563,7 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     if (cb) cb(100);
     return true;
 }
+
 } // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -424,15 +575,18 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeCreate(JNIEnv* env, jclass, jstri
     handle->modelDir = dir;
     handle->useGpu = (useGpu == JNI_TRUE);
     try {
-        handle->model.reset(Diffusion::createDiffusion(dir, QWEN_IMAGE_21,
-                                                       useGpu ? MNN_FORWARD_OPENCL : MNN_FORWARD_CPU, memoryMode, 512,
-                                                       512, textEncoderOnCpu, vaeOnCpu, GPU_MEMORY_BUFFER,
-                                                       PRECISION_LOW, CFG_MODE_AUTO, threads));
-        handle->qwen = static_cast<QwenImage21Diffusion*>(handle->model.get());
-        if (!handle->model || !handle->model->load()) {
-            LOGE("failed to load Qwen-Image-2.1 from %s", dir.c_str());
-            delete handle;
-            return 0;
+        // Load MNN Diffusion wrapper if 8B text encoder is present; if only 4B is installed, allow streaming-only mode!
+        if (fileExists(dir + "/text_encoder/llm.mnn.weight")) {
+            handle->model.reset(Diffusion::createDiffusion(dir, QWEN_IMAGE_21,
+                                                           useGpu ? MNN_FORWARD_OPENCL : MNN_FORWARD_CPU, memoryMode, 512,
+                                                           512, textEncoderOnCpu, vaeOnCpu, GPU_MEMORY_BUFFER,
+                                                           PRECISION_LOW, CFG_MODE_AUTO, threads));
+            handle->qwen = static_cast<QwenImage21Diffusion*>(handle->model.get());
+            if (!handle->model || !handle->model->load()) {
+                LOGE("MNN 8B wrapper load failed (continuing if streaming 4B available)");
+                handle->model.reset();
+                handle->qwen = nullptr;
+            }
         }
     } catch (const std::bad_alloc&) {
         LOGE("out of memory while loading");
@@ -442,7 +596,24 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeCreate(JNIEnv* env, jclass, jstri
     return reinterpret_cast<jlong>(handle);
 }
 
-// Returns QwenImage21Diffusion::ErrorCode (0 = ok); the message is available from nativeLastError.
+extern "C" JNIEXPORT void JNICALL
+Java_com_scsonic_qwenimage21_QwenImage21_nativeSetStreamingConfig(JNIEnv*, jclass, jlong ptr,
+                                                                  jboolean useVulkan, jboolean useDitQ8,
+                                                                  jboolean useTextEncoder4B) {
+    auto handle = reinterpret_cast<Handle*>(ptr);
+    if (!handle) return;
+    std::lock_guard<std::mutex> lock(handle->mutex);
+    handle->useVulkan = (useVulkan == JNI_TRUE);
+    handle->useDitQ8 = (useDitQ8 == JNI_TRUE);
+    handle->useTextEncoder4B = (useTextEncoder4B == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_scsonic_qwenimage21_QwenImage21_nativeBenchmarkGemm(JNIEnv* env, jclass) {
+    auto r = qi21::runGemmMicroBenchmark();
+    return env->NewStringUTF(r.summary.c_str());
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlong ptr, jstring prompt,
                                                         jstring inputImage, jstring inputImage2, jstring outputPng,
@@ -461,20 +632,30 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlo
     };
     bool ok = false;
     try {
-        handle->qwen->setTinyVae(tinyVae);
+        if (handle->qwen) handle->qwen->setTinyVae(tinyVae);
         std::string img1 = toString(env, inputImage);
         std::string img2 = toString(env, inputImage2);
-        std::string qi21Path = handle->modelDir + "/dit_dmd2_2step.qi21";
 
-        if (handle->useGpu && img1.empty() && img2.empty() && fileExists(qi21Path)) {
-            LOGI("Using native OpenCL Layer-by-Layer Streaming DMD2 2-step engine (T2I: %s)", qi21Path.c_str());
-            ok = runStreamingDmd2T2I(handle, qi21Path, toString(env, prompt), toString(env, outputPng),
-                                     seed, width, height, cb);
-        } else if (handle->useGpu && !img1.empty() && img2.empty() && fileExists(qi21Path)) {
-            LOGI("Using native OpenCL Layer-by-Layer Streaming DMD2 2-step engine (Edit: %s)", qi21Path.c_str());
-            ok = runStreamingDmd2Edit(handle, qi21Path, toString(env, prompt), img1, toString(env, outputPng),
-                                      seed, width, height, cb);
-        } else {
+        std::string q8Path = handle->modelDir + "/dit_dmd2_2step_q8.qi21";
+        std::string q4Path = handle->modelDir + "/dit_dmd2_2step.qi21";
+        std::string qi21Path = (handle->useDitQ8 && fileExists(q8Path)) ? q8Path
+                               : (fileExists(q4Path) ? q4Path : (fileExists(q8Path) ? q8Path : ""));
+
+        if (handle->useGpu && !qi21Path.empty() && img2.empty()) {
+            if (img1.empty()) {
+                ok = handle->useVulkan
+                         ? runStreamingDmd2T2IImpl<qi21::VkQi21Engine>(handle, qi21Path, toString(env, prompt),
+                                                                       toString(env, outputPng), seed, width, height, cb)
+                         : runStreamingDmd2T2IImpl<qi21::Qi21Engine>(handle, qi21Path, toString(env, prompt),
+                                                                     toString(env, outputPng), seed, width, height, cb);
+            } else {
+                ok = handle->useVulkan
+                         ? runStreamingDmd2EditImpl<qi21::VkQi21Engine>(handle, qi21Path, toString(env, prompt), img1,
+                                                                        toString(env, outputPng), seed, width, height, cb)
+                         : runStreamingDmd2EditImpl<qi21::Qi21Engine>(handle, qi21Path, toString(env, prompt), img1,
+                                                                      toString(env, outputPng), seed, width, height, cb);
+            }
+        } else if (handle->qwen) {
             handle->model->setTurbo(turbo);
             handle->qwen->setDit2Bit(dit2Bit);
             if (width > 0 && height > 0) handle->qwen->setImageSize(width, height);
@@ -487,6 +668,9 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlo
             }
             handle->errorCode = ok ? 0 : handle->qwen->lastErrorCode();
             handle->error = ok ? "" : handle->qwen->lastError();
+        } else {
+            handle->errorCode = QwenImage21Diffusion::kModelError;
+            handle->error = "No compatible DiT model found";
         }
         if (!ok && handle->errorCode == 0) {
             handle->errorCode = QwenImage21Diffusion::kRuntimeError;

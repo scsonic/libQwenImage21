@@ -177,6 +177,7 @@ bool Qi21Engine::buildKernels() {
     } while (0)
 
     MAKE_KERNEL(k_gemm_q4_, "gemm_q4_w4a16");
+    MAKE_KERNEL(k_gemm_q8_, "gemm_q8_w8a16");
     MAKE_KERNEL(k_gemm_fp16_, "gemm_fp16");
     MAKE_KERNEL(k_layernorm_mod_, "layernorm_mod");
     MAKE_KERNEL(k_rmsnorm_rope_, "rmsnorm_rope_qk");
@@ -201,8 +202,9 @@ bool Qi21Engine::load(const std::string& qi21_path, bool verbose) {
         unload();
         return false;
     }
-    if (memcmp(hdr_.magic, "QI21CL01", 8) != 0 || hdr_.version != kFormatVersion) {
-        fprintf(stderr, "[Qi21Engine] invalid .qi21 header\n");
+    if (memcmp(hdr_.magic, "QI21CL01", 8) != 0 ||
+        (hdr_.version != kFormatVersion && hdr_.version != kFormatVersionQ8)) {
+        fprintf(stderr, "[Qi21Engine] invalid .qi21 header (version=%u)\n", hdr_.version);
         unload();
         return false;
     }
@@ -293,7 +295,7 @@ void Qi21Engine::unload() {
         rel(buf_scale1_); rel(buf_gate1_); rel(buf_scale2_); rel(buf_gate2_);
         rel(buf_scale_out_); rel(buf_dummy_kv_);
         auto relK = [&](cl_kernel& k) { if (k) { env_.api.clReleaseKernel(k); k = nullptr; } };
-        relK(k_gemm_q4_); relK(k_gemm_fp16_); relK(k_layernorm_mod_); relK(k_rmsnorm_rope_);
+        relK(k_gemm_q4_); relK(k_gemm_q8_); relK(k_gemm_fp16_); relK(k_layernorm_mod_); relK(k_rmsnorm_rope_);
         relK(k_flash_attn_); relK(k_residual_gate_); relK(k_swiglu_); relK(k_rmsnorm_f32_f16_); relK(k_gelu_);
         if (program_) { env_.api.clReleaseProgram(program_); program_ = nullptr; }
     }
@@ -353,24 +355,25 @@ bool Qi21Engine::computeTimestepMod(float sigma,
 
 bool Qi21Engine::runQ4Linear(cl_mem X, cl_mem layer_blob, uint64_t q_off, uint64_t sm_off,
                              cl_mem Y, int M, int N, int K) {
+    cl_kernel ker = (hdr_.version == kFormatVersionQ8) ? k_gemm_q8_ : k_gemm_q4_;
     cl_uint q_u4 = (cl_uint)(q_off >> 4);
     cl_uint sm_h2 = (cl_uint)(sm_off >> 2);
-    env_.api.clSetKernelArg(k_gemm_q4_, 0, sizeof(cl_mem), &X);
-    env_.api.clSetKernelArg(k_gemm_q4_, 1, sizeof(cl_mem), &layer_blob);
-    env_.api.clSetKernelArg(k_gemm_q4_, 2, sizeof(cl_uint), &q_u4);
-    env_.api.clSetKernelArg(k_gemm_q4_, 3, sizeof(cl_mem), &layer_blob);
-    env_.api.clSetKernelArg(k_gemm_q4_, 4, sizeof(cl_uint), &sm_h2);
-    env_.api.clSetKernelArg(k_gemm_q4_, 5, sizeof(cl_mem), &Y);
-    env_.api.clSetKernelArg(k_gemm_q4_, 6, sizeof(int), &M);
-    env_.api.clSetKernelArg(k_gemm_q4_, 7, sizeof(int), &N);
-    env_.api.clSetKernelArg(k_gemm_q4_, 8, sizeof(int), &K);
+    env_.api.clSetKernelArg(ker, 0, sizeof(cl_mem), &X);
+    env_.api.clSetKernelArg(ker, 1, sizeof(cl_mem), &layer_blob);
+    env_.api.clSetKernelArg(ker, 2, sizeof(cl_uint), &q_u4);
+    env_.api.clSetKernelArg(ker, 3, sizeof(cl_mem), &layer_blob);
+    env_.api.clSetKernelArg(ker, 4, sizeof(cl_uint), &sm_h2);
+    env_.api.clSetKernelArg(ker, 5, sizeof(cl_mem), &Y);
+    env_.api.clSetKernelArg(ker, 6, sizeof(int), &M);
+    env_.api.clSetKernelArg(ker, 7, sizeof(int), &N);
+    env_.api.clSetKernelArg(ker, 8, sizeof(int), &K);
 
     size_t g0 = ceilDiv((size_t)N, 4);
     size_t g1 = ceilDiv((size_t)M, 4);
     size_t lsz[2] = {16, 4};
     size_t gsz[2] = {ceilDiv(g0, 16) * 16, ceilDiv(g1, 4) * 4};
-    cl_int err = env_.api.clEnqueueNDRangeKernel(env_.queue, k_gemm_q4_, 2, nullptr, gsz, lsz, 0, nullptr, nullptr);
-    if (err != CL_SUCCESS) { fprintf(stderr, "[Qi21Engine] gemm_q4 failed: %d\n", err); return false; }
+    cl_int err = env_.api.clEnqueueNDRangeKernel(env_.queue, ker, 2, nullptr, gsz, lsz, 0, nullptr, nullptr);
+    if (err != CL_SUCCESS) { fprintf(stderr, "[Qi21Engine] gemm_q4/q8 failed: %d\n", err); return false; }
     return true;
 }
 

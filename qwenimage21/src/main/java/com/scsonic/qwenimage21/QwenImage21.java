@@ -37,8 +37,10 @@ public final class QwenImage21 implements AutoCloseable {
             "text_encoder/te_llm_config.json",
     };
 
-    /** Native OpenCL layer-by-layer streaming DMD2 2-step DiT (Q4_K + rank-32 LoRA, ~4.4 GB, ~750 MB peak RAM). */
+    /** Native OpenCL/Vulkan layer-by-layer streaming DMD2 2-step DiT (4-bit Q4, ~4.4 GB, ~750 MB peak RAM). */
     public static final String[] DMD2_2STEP_DIT_FILES = {"dit_dmd2_2step.qi21"};
+    /** Native OpenCL/Vulkan layer-by-layer streaming DMD2 2-step DiT (8-bit Q8, ~7.6 GB, ~950 MB peak RAM). */
+    public static final String[] DMD2_2STEP_DIT_Q8_FILES = {"dit_dmd2_2step_q8.qi21"};
 
     /** The base model, int4 (GGUF Q4_K): 20–40 step schedule, {@link Options#turbo} = false,
      * {@link Options#dit2Bit} = false. ~4.5 GB. */
@@ -441,6 +443,16 @@ public final class QwenImage21 implements AutoCloseable {
         return options.turbo ? 6 : requested;
     }
 
+    /** Runs a W4A16 GEMM (1024x12288x4096) micro-benchmark on both OpenCL and Vulkan on this device. */
+    public static String benchmarkGemm() {
+        return nativeBenchmarkGemm();
+    }
+
+    /** Configures streaming backend (OpenCL vs Vulkan), DiT precision (Q4 vs Q8), and Text Encoder (8B vs 4B). */
+    public synchronized void setStreamingConfig(boolean useVulkan, boolean useDitQ8, boolean useTextEncoder4B) {
+        if (handle != 0) nativeSetStreamingConfig(handle, useVulkan, useDitQ8, useTextEncoder4B);
+    }
+
     /** MemAvailable of the device in MB (or -1). */
     public static int availableMemoryMB() {
         return nativeAvailableMemoryMB();
@@ -479,6 +491,11 @@ public final class QwenImage21 implements AutoCloseable {
 
     private static native long nativeCreate(String modelDir, boolean useGpu, boolean textEncoderOnCpu,
                                             boolean vaeOnCpu, int memoryMode, int threads);
+
+    private static native void nativeSetStreamingConfig(long handle, boolean useVulkan, boolean useDitQ8,
+                                                        boolean useTextEncoder4B);
+
+    private static native String nativeBenchmarkGemm();
 
     private static native int nativeGenerate(long handle, String prompt, String inputImage, String inputImage2,
                                              String outputPng, int steps, int seed, int width, int height,
