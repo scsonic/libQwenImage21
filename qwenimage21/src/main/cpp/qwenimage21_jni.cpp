@@ -170,8 +170,8 @@ bool runStreamingDmd2T2I(Handle* handle, const std::string& qi21Path, const std:
 }
 
 bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std::string& prompt,
-                          const std::string& inputImage, const std::string& outputPng,
-                          int seed, int side, std::function<void(int)> cb) {
+                          const std::string& inputImagesJoined, const std::string& outputPng,
+                          int seed, int reqW, int reqH, std::function<void(int)> cb) {
     using namespace CV;
     constexpr int kDim = 4096;
     constexpr int kDropIdx = 14;
@@ -179,24 +179,51 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     const char* kSysPrompt = "Comprehend and analyze the provided prompt.";
     const char* kTeOut = "/Add_182_output_0";
 
-    auto src = imread(inputImage);
-    if (!src.get() || !src->getInfo()) {
+    // Split pipe-delimited reference image paths (1 to 5 images)
+    std::vector<std::string> paths;
+    size_t start = 0;
+    while (start <= inputImagesJoined.size() && paths.size() < 5) {
+        size_t bar = inputImagesJoined.find('|', start);
+        std::string p = (bar == std::string::npos) ? inputImagesJoined.substr(start)
+                                                   : inputImagesJoined.substr(start, bar - start);
+        if (!p.empty()) paths.push_back(p);
+        if (bar == std::string::npos) break;
+        start = bar + 1;
+    }
+    if (paths.empty()) {
         handle->errorCode = QwenImage21Diffusion::kModelError;
-        handle->error = "Cannot read input image: " + inputImage;
+        handle->error = "No reference images provided";
         return false;
     }
-    int srcH = src->getInfo()->dim[0], srcW = src->getInfo()->dim[1];
-    int s = side > 0 ? side : 384;
-    double ar = (double)srcW / srcH;
-    double fw = std::sqrt((double)s * s * ar);
-    int w = std::max(32, (int)std::lround(fw / 32.0) * 32);
-    int h = std::max(32, (int)std::lround(fw / ar / 32.0) * 32);
-    int latW = w / 16, latH = h / 16, N = latW * latH;
 
-    auto bgr = resize(src, {w, h}, 0, 0, INTER_CUBIC);
-    bgr.fix(MNN::Express::VARP::CONSTANT);
-    auto rgb = cvtColor(bgr, COLOR_BGR2RGB);
-    rgb.fix(MNN::Express::VARP::CONSTANT);
+    int outW = std::max(32, ((reqW > 0 ? reqW : 384) / 32) * 32);
+    int outH = std::max(32, ((reqH > 0 ? reqH : outW) / 32) * 32);
+    int outLatW = outW / 16, outLatH = outH / 16, outN = outLatW * outLatH;
+
+    // When multiple references are given, scale each ref's pixel area so total condition tokens stay fast & bounded
+    double refAreaScale = (paths.size() == 1) ? 1.0 : std::max(0.25, 1.0 / (double)paths.size());
+    struct RefItem { MNN::Express::VARP bgr, rgb; int w, h, hc, wc, nc; };
+    std::vector<RefItem> refs;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        auto src = imread(paths[i]);
+        if (!src.get() || !src->getInfo()) {
+            handle->errorCode = QwenImage21Diffusion::kModelError;
+            handle->error = "Cannot read input image: " + paths[i];
+            return false;
+        }
+        int srcH = src->getInfo()->dim[0], srcW = src->getInfo()->dim[1];
+        double ar = (double)srcW / srcH;
+        double area = (double)outW * outH * refAreaScale;
+        double fw = std::sqrt(area * ar);
+        int rw = std::max(64, (int)std::lround(fw / 32.0) * 32);
+        int rh = std::max(64, (int)std::lround(fw / ar / 32.0) * 32);
+        if (paths.size() == 1 && reqW > 0 && reqH > 0) { rw = outW; rh = outH; }
+        auto bgr = resize(src, {rw, rh}, 0, 0, INTER_CUBIC);
+        bgr.fix(MNN::Express::VARP::CONSTANT);
+        auto rgb = cvtColor(bgr, COLOR_BGR2RGB);
+        rgb.fix(MNN::Express::VARP::CONSTANT);
+        refs.push_back({bgr, rgb, rw, rh, rh / 16, rw / 16, (rh / 16) * (rw / 16)});
+    }
 
     if (cb) cb(2);
     std::string cfg = handle->modelDir + "/text_encoder/te_vl_config.json";
@@ -206,9 +233,14 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     if (!te->load()) { handle->error = "VL encoder load failed"; return false; }
 
     MNN::Transformer::MultimodalPrompt mp;
-    mp.images["cond1"] = MNN::Transformer::PromptImagePart{bgr, w, h};
+    std::string imgTags;
+    for (size_t i = 0; i < refs.size(); ++i) {
+        std::string key = "cond" + std::to_string(i + 1);
+        imgTags += "<image" + std::to_string(i + 1) + "><img>" + key + "</img>";
+        mp.images[key] = MNN::Transformer::PromptImagePart{refs[i].bgr, refs[i].w, refs[i].h};
+    }
     mp.prompt_template = std::string("<|im_start|>system\n") + kSysPrompt + "<|im_end|>\n<|im_start|>user\n" +
-                         "<image1><img>cond1</img>" + prompt + "<|im_end|>\n<|im_start|>assistant\n";
+                         imgTags + prompt + "<|im_end|>\n<|im_start|>assistant\n";
     auto ids = te->tokenizer_encode(mp);
     if ((int)ids.size() <= kDropIdx || te->forward(ids) == nullptr) {
         handle->error = "VL encoder forward failed";
@@ -233,7 +265,7 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     te.reset();
     if (cb) cb(12);
 
-    // Tiny VAE encode reference image
+    // Tiny VAE encode all reference images
     MNN::ScheduleConfig sc;
     MNN::BackendConfig bc;
     sc.type = MNN_FORWARD_CPU;
@@ -247,33 +279,55 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     mcfg.shapeMutable = true;
     mcfg.rearrange = true;
 
-    std::vector<float> condLat((size_t)N * 64);
+    std::vector<std::vector<float>> condLats(refs.size());
     {
         std::string encPath = handle->modelDir + "/vae_encoder_tiny.mnn";
         std::unique_ptr<MNN::Express::Module> enc(
             MNN::Express::Module::load({"image"}, {"latent"}, encPath.c_str(), vaeRt, &mcfg));
         if (!enc) { handle->error = "Failed to load vae_encoder_tiny.mnn"; return false; }
-        const uint8_t* sp = rgb->readMap<uint8_t>();
-        std::vector<float> rgba((size_t)4 * h * w);
-        for (int i = 0; i < h * w; ++i) {
-            for (int c = 0; c < 3; ++c) rgba[(size_t)c * h * w + i] = sp[i * 3 + c] / 127.5f - 1.0f;
-            rgba[(size_t)3 * h * w + i] = 1.0f;
+        for (size_t r = 0; r < refs.size(); ++r) {
+            int rw = refs[r].w, rh = refs[r].h, rn = refs[r].nc;
+            const uint8_t* sp = refs[r].rgb->readMap<uint8_t>();
+            std::vector<float> rgba((size_t)4 * rh * rw);
+            for (int i = 0; i < rh * rw; ++i) {
+                for (int c = 0; c < 3; ++c) rgba[(size_t)c * rh * rw + i] = sp[i * 3 + c] / 127.5f - 1.0f;
+                rgba[(size_t)3 * rh * rw + i] = 1.0f;
+            }
+            auto inVar = MNN::Express::_Input({1, 4, rh, rw}, MNN::Express::NCHW, halide_type_of<float>());
+            memcpy(inVar->writeMap<float>(), rgba.data(), rgba.size() * 4);
+            auto out = enc->onForward({inVar});
+            if (out.empty()) { handle->error = "Tiny VAE encode failed"; return false; }
+            auto lat = MNN::Express::_Convert(out[0], MNN::Express::NCHW);
+            const float* lp = lat->readMap<float>();
+            condLats[r].resize((size_t)rn * 64);
+            for (int c = 0; c < 64; ++c)
+                for (int n = 0; n < rn; ++n) condLats[r][(size_t)n * 64 + c] = lp[(size_t)c * rn + n];
         }
-        auto inVar = MNN::Express::_Input({1, 4, h, w}, MNN::Express::NCHW, halide_type_of<float>());
-        memcpy(inVar->writeMap<float>(), rgba.data(), rgba.size() * 4);
-        auto out = enc->onForward({inVar});
-        if (out.empty()) { handle->error = "Tiny VAE encode failed"; return false; }
-        auto lat = MNN::Express::_Convert(out[0], MNN::Express::NCHW);
-        const float* lp = lat->readMap<float>();
-        for (int c = 0; c < 64; ++c)
-            for (int n = 0; n < N; ++n) condLat[(size_t)n * 64 + c] = lp[(size_t)c * N + n];
     }
     if (cb) cb(15);
 
-    int firstPad = -1, nSlots = 0;
-    for (int i = 0; i < L; ++i) if (isPad[i]) { if (firstPad < 0) firstPad = i; ++nSlots; }
-    if (nSlots * 4 != N) { handle->error = "Vision slots mismatch"; return false; }
-    int t1 = firstPad, t2 = L - firstPad - nSlots, textLen = t1 + t2, P = t1 + N + t2;
+    // Build segment layout [text][ref1][text][ref2]...[text]
+    std::vector<int> padPos;
+    for (int i = 0; i < L; ++i) if (isPad[i]) padPos.push_back(i);
+    int expectedSlots = 0;
+    for (auto& r : refs) expectedSlots += r.nc / 4;
+    if ((int)padPos.size() != expectedSlots) { handle->error = "Vision slots mismatch"; return false; }
+
+    struct Seg { bool isImg; int len; int refIdx; };
+    std::vector<Seg> segs;
+    int cursor = 0, slotCursor = 0;
+    for (size_t i = 0; i < refs.size(); ++i) {
+        int nslots = refs[i].nc / 4;
+        int firstP = padPos[slotCursor];
+        if (firstP > cursor) segs.push_back({false, firstP - cursor, -1});
+        segs.push_back({true, refs[i].nc, (int)i});
+        cursor = firstP + nslots;
+        slotCursor += nslots;
+    }
+    if (cursor < L) segs.push_back({false, L - cursor, -1});
+
+    int textLen = 0, P = 0;
+    for (auto& s : segs) { P += s.len; if (!s.isImg) textLen += s.len; }
     std::vector<float> textRows((size_t)textLen * kDim);
     for (int i = 0, dst = 0; i < L; ++i) {
         if (!isPad[i]) {
@@ -285,46 +339,55 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
 
     qi21::Qi21Engine dit;
     if (!dit.load(qi21Path, false)) { handle->error = "Failed to load streaming DiT"; return false; }
-    std::vector<uint16_t> txtH, condH;
+    std::vector<uint16_t> txtH;
     dit.embedText(textRows.data(), textLen, txtH);
-    dit.embedImage(condLat.data(), N, condH);
     textRows.clear(); textRows.shrink_to_fit();
 
-    std::vector<uint16_t> prefixH((size_t)P * kDim);
-    memcpy(prefixH.data(), txtH.data(), (size_t)t1 * kDim * 2);
-    memcpy(prefixH.data() + (size_t)t1 * kDim, condH.data(), (size_t)N * kDim * 2);
-    memcpy(prefixH.data() + (size_t)(t1 + N) * kDim, txtH.data() + (size_t)t1 * kDim, (size_t)t2 * kDim * 2);
+    std::vector<std::vector<uint16_t>> condHs(refs.size());
+    for (size_t i = 0; i < refs.size(); ++i) dit.embedImage(condLats[i].data(), refs[i].nc, condHs[i]);
 
+    std::vector<uint16_t> prefixH((size_t)P * kDim);
     std::vector<int> f, hp, wp;
-    auto addTxt = [&](int start, int cnt) {
-        for (int i = 0; i < cnt; ++i) { f.push_back(start + i); hp.push_back(start + i); wp.push_back(start + i); }
+    auto addTxt = [&](int st, int cnt) {
+        for (int i = 0; i < cnt; ++i) { f.push_back(st + i); hp.push_back(st + i); wp.push_back(st + i); }
     };
     auto addGrid = [&](int fv, int gh, int gw) {
         for (int y = -(gh - gh / 2); y < gh / 2; ++y)
             for (int x = -(gw - gw / 2); x < gw / 2; ++x) { f.push_back(fv); hp.push_back(y); wp.push_back(x); }
     };
-    int pos = 0;
-    addTxt(pos, t1); pos += t1;
-    addGrid(pos, latH, latW); pos += std::max(latH, latW);
-    addTxt(pos, t2); pos += t2;
-    addGrid(pos, latH, latW);
+    int dst = 0, txtCur = 0, pos = 0;
+    int b0s = 0, b0e = 0, b1s = 0, b1e = 0;
+    for (auto& s : segs) {
+        if (!s.isImg) {
+            addTxt(pos, s.len);
+            memcpy(prefixH.data() + (size_t)dst * kDim, txtH.data() + (size_t)txtCur * kDim, (size_t)s.len * kDim * 2);
+            txtCur += s.len; dst += s.len; pos += s.len;
+        } else {
+            if (s.refIdx == 0) { b0s = dst; b0e = dst + s.len; }
+            else if (s.refIdx == 1) { b1s = dst; b1e = dst + s.len; }
+            addGrid(pos, refs[s.refIdx].hc, refs[s.refIdx].wc);
+            memcpy(prefixH.data() + (size_t)dst * kDim, condHs[s.refIdx].data(), (size_t)s.len * kDim * 2);
+            dst += s.len; pos += std::max(refs[s.refIdx].hc, refs[s.refIdx].wc);
+        }
+    }
+    addGrid(pos, outLatH, outLatW);
     std::vector<float> cosTab, sinTab;
     QwenImage21Diffusion::ropeFromPositions(f, hp, wp, cosTab, sinTab);
 
     std::vector<std::vector<uint16_t>> pk, pv;
     qi21::StepTimings tmPre;
-    if (!dit.runPrefix(prefixH.data(), P, cosTab.data(), sinTab.data(), pk, pv, &tmPre, 0, t1, t1 + N, 0, 0)) {
+    if (!dit.runPrefix(prefixH.data(), P, cosTab.data(), sinTab.data(), pk, pv, &tmPre, 0, b0s, b0e, b1s, b1e)) {
         handle->error = "Streaming Edit prefix failed";
         return false;
     }
-    LOGI("Streaming DMD2 Edit prefix P=%d: %.1f ms", P, tmPre.total_ms);
+    LOGI("Streaming DMD2 Edit (%zu refs) prefix P=%d: %.1f ms", refs.size(), P, tmPre.total_ms);
     if (cb) cb(30);
 
-    std::vector<float> noise((size_t)N * 64);
+    std::vector<float> noise((size_t)outN * 64);
     generateGaussianNoise(noise, seed);
     std::vector<float> latents;
     bool ok = dit.denoise2Step(
-        noise.data(), N,
+        noise.data(), outN,
         cosTab.data() + (size_t)P * 64, sinTab.data() + (size_t)P * 64,
         pk, pv, P, latents,
         [&](int stepIdx, double ms) {
@@ -334,14 +397,14 @@ bool runStreamingDmd2Edit(Handle* handle, const std::string& qi21Path, const std
     dit.unload();
     if (!ok) { handle->error = "Streaming Edit denoise failed"; return false; }
 
-    std::vector<float> nchw((size_t)64 * N);
-    for (int n = 0; n < N; ++n)
-        for (int c = 0; c < 64; ++c) nchw[(size_t)c * N + n] = latents[(size_t)n * 64 + c];
+    std::vector<float> nchw((size_t)64 * outN);
+    for (int n = 0; n < outN; ++n)
+        for (int c = 0; c < 64; ++c) nchw[(size_t)c * outN + n] = latents[(size_t)n * 64 + c];
     std::string decPath = handle->modelDir + "/vae_decoder_tiny.mnn";
     std::unique_ptr<MNN::Express::Module> vae(
         MNN::Express::Module::load({"latent"}, {"image"}, decPath.c_str(), vaeRt, &mcfg));
     if (!vae) { handle->error = "Failed to load vae_decoder_tiny.mnn"; return false; }
-    auto latVar = MNN::Express::_Input({1, 64, latH, latW}, MNN::Express::NCHW, halide_type_of<float>());
+    auto latVar = MNN::Express::_Input({1, 64, outLatH, outLatW}, MNN::Express::NCHW, halide_type_of<float>());
     memcpy(latVar->writeMap<float>(), nchw.data(), nchw.size() * 4);
     auto vaeOut = vae->onForward({latVar});
     if (vaeOut.empty()) { handle->error = "Tiny VAE decode failed"; return false; }
@@ -410,7 +473,7 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlo
         } else if (handle->useGpu && !img1.empty() && img2.empty() && fileExists(qi21Path)) {
             LOGI("Using native OpenCL Layer-by-Layer Streaming DMD2 2-step engine (Edit: %s)", qi21Path.c_str());
             ok = runStreamingDmd2Edit(handle, qi21Path, toString(env, prompt), img1, toString(env, outputPng),
-                                      seed, width, cb);
+                                      seed, width, height, cb);
         } else {
             handle->model->setTurbo(turbo);
             handle->qwen->setDit2Bit(dit2Bit);

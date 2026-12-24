@@ -1,401 +1,860 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true">
+    android:background="#F5F7FA"
+    android:orientation="vertical">
 
+    <!-- Top Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:background="#111827"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Qwen-Image 2.1 · MNN OpenCL"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-
-        <!-- tabs -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/tab_t2i"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Text → Image" />
-
-            <Button
-                android:id="@+id/tab_i2i"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Image Edit" />
-
-            <Button
-                android:id="@+id/tab_download"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Download" />
-        </LinearLayout>
-
-        <!-- everything generation-related; hidden while the Download tab is active -->
-        <LinearLayout
-            android:id="@+id/group_generate"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:orientation="vertical">
 
-            <LinearLayout
-                android:layout_width="match_parent"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
+                android:text="Qwen-Image 2.1 · DMD2"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
 
-                <EditText
-                    android:id="@+id/prompt"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="top"
-                    android:hint="Prompt"
-                    android:inputType="textMultiLine"
-                    android:minLines="3" />
-
-                <Button
-                    android:id="@+id/history"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="top"
-                    android:text="History" />
-            </LinearLayout>
-
-            <!-- pixel budget: applies to both generate tabs -->
-            <LinearLayout
-                android:layout_width="match_parent"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:text="2-Step OpenCL Layer Streaming"
+                android:textColor="#9CA3AF"
+                android:textSize="11sp" />
+        </LinearLayout>
 
-                <TextView
-                    android:layout_width="64dp"
-                    android:layout_height="wrap_content"
-                    android:text="Size" />
+        <TextView
+            android:id="@+id/header_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="#1F2937"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:text="Checking..."
+            android:textColor="#34D399"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
-                <Spinner
-                    android:id="@+id/tier"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
+    <!-- Main 4-Tab Content Area -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
 
-            <!-- text-to-image options -->
+        <!-- TAB 1: About & Models -->
+        <ScrollView
+            android:id="@+id/page_about"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
             <LinearLayout
-                android:id="@+id/panel_t2i"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="64dp"
-                        android:layout_height="wrap_content"
-                        android:text="Ratio" />
-
-                    <Spinner
-                        android:id="@+id/ratio"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/size_info"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="64dp"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <!-- image edit options -->
-            <LinearLayout
-                android:id="@+id/panel_i2i"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:visibility="gone">
+                android:padding="14dp">
 
-                <Button
-                    android:id="@+id/pick"
+                <!-- About Card -->
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Choose input image" />
+                    android:background="#FFFFFF"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
-                <TextView
-                    android:id="@+id/input_info"
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="About DMD2 2-Step Engine"
+                        android:textColor="#111827"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingExtra="2dp"
+                        android:text="Runs Qwen-Image-2.1 distilled with DMD2 (Distribution Matching Distillation) in just 2 denoising steps using a native C++17 + OpenCL layer-by-layer streaming engine (~745 MiB DiT peak RAM, supports 256×256 up to native 1080p)."
+                        android:textColor="#4B5563"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_link_hf"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#2563EB"
+                            android:text="DMD2 Hugging Face"
+                            android:textAllCaps="false"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btn_link_github"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#1F2937"
+                            android:text="GitHub · libQwenImage21"
+                            android:textAllCaps="false"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Models & Download Card -->
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="No image selected. The output keeps the input's aspect ratio at the size chosen above."
-                    android:textSize="12sp" />
+                    android:layout_marginTop="12dp"
+                    android:background="#FFFFFF"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
-                <ImageView
-                    android:id="@+id/input_preview"
-                    android:layout_width="match_parent"
-                    android:layout_height="160dp"
-                    android:adjustViewBounds="true"
-                    android:scaleType="fitCenter" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Model Files"
+                            android:textColor="#111827"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/models_summary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Checking..."
+                            android:textColor="#059669"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/device_info"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textColor="#6B7280"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_download_models"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#059669"
+                            android:text="Download Models"
+                            android:textAllCaps="false"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btn_refresh_models"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:backgroundTint="#E5E7EB"
+                            android:text="Refresh"
+                            android:textAllCaps="false"
+                            android:textColor="#111827"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <!-- Download Progress Area -->
+                    <LinearLayout
+                        android:id="@+id/dl_progress_box"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/dl_file_label"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="middle"
+                                android:singleLine="true"
+                                android:text="Preparing..."
+                                android:textColor="#374151"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/dl_percent_label"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="0%"
+                                android:textColor="#2563EB"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <ProgressBar
+                            android:id="@+id/dl_progress_bar"
+                            style="?android:attr/progressBarStyleHorizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:max="100" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginVertical="10dp"
+                        android:background="#E5E7EB" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Tap any file below to inspect path &amp; size:"
+                        android:textColor="#6B7280"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/model_file_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- TAB 2: Text -> Image -->
+        <FrameLayout
+            android:id="@+id/page_t2i"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
-                    <Button
-                        android:id="@+id/pick2"
-                        android:layout_width="0dp"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="+ 2nd reference (optional)" />
+                        android:background="#FFFFFF"
+                        android:elevation="2dp"
+                        android:orientation="vertical"
+                        android:padding="14dp">
 
-                    <Button
-                        android:id="@+id/clear2"
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Prompt"
+                            android:textColor="#111827"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <EditText
+                            android:id="@+id/t2i_prompt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="#F3F4F6"
+                            android:gravity="top|start"
+                            android:hint="Describe the image you want to generate..."
+                            android:inputType="textMultiLine|textCapSentences"
+                            android:minLines="4"
+                            android:padding="10dp"
+                            android:text="A cozy coffee shop on a rainy evening, warm light, a sign that reads &quot;QWEN&quot;"
+                            android:textColor="#111827"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="Image Size"
+                            android:textColor="#111827"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <Spinner
+                            android:id="@+id/t2i_size_spinner"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="4dp" />
+
+                        <LinearLayout
+                            android:id="@+id/t2i_custom_size_row"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
+
+                            <EditText
+                                android:id="@+id/t2i_custom_w"
+                                android:layout_width="0dp"
+                                android:layout_height="42dp"
+                                android:layout_weight="1"
+                                android:background="#F3F4F6"
+                                android:hint="Width (×32)"
+                                android:inputType="number"
+                                android:paddingHorizontal="10dp"
+                                android:text="512"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:paddingHorizontal="8dp"
+                                android:text="×"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/t2i_custom_h"
+                                android:layout_width="0dp"
+                                android:layout_height="42dp"
+                                android:layout_weight="1"
+                                android:background="#F3F4F6"
+                                android:hint="Height (×32)"
+                                android:inputType="number"
+                                android:paddingHorizontal="10dp"
+                                android:text="512"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/t2i_size_note"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Multiples of 32 · Fixed 2 steps (DMD2 OpenCL Streaming)"
+                            android:textColor="#6B7280"
+                            android:textSize="11sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Seed"
+                                android:textColor="#111827"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/t2i_seed"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_marginHorizontal="10dp"
+                                android:layout_weight="1"
+                                android:background="#F3F4F6"
+                                android:inputType="number"
+                                android:paddingHorizontal="10dp"
+                                android:text="42"
+                                android:textSize="14sp" />
+
+                            <Button
+                                android:id="@+id/t2i_rand_seed"
+                                android:layout_width="wrap_content"
+                                android:layout_height="40dp"
+                                android:backgroundTint="#E5E7EB"
+                                android:text="Randomize"
+                                android:textAllCaps="false"
+                                android:textColor="#111827"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btn_t2i_enqueue"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="16dp"
+                            android:backgroundTint="#2563EB"
+                            android:text="Add to Queue (2 Steps)"
+                            android:textAllCaps="false"
+                            android:textColor="#FFFFFF"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- Semi-transparent full-screen blocker when models are missing -->
+            <FrameLayout
+                android:id="@+id/t2i_blocker"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#CC111827"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="290dp"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:background="#FFFFFF"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Clear" />
+                        android:gravity="center"
+                        android:text="Please download the model files first"
+                        android:textColor="#111827"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center"
+                        android:text="Required DMD2 2-step weights or Text Encoder / Tiny VAE files are missing."
+                        android:textColor="#6B7280"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_t2i_goto_models"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="14dp"
+                        android:backgroundTint="#2563EB"
+                        android:text="Go to About &amp; Models"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF" />
                 </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
 
-                <TextView
-                    android:id="@+id/input_info2"
+        <!-- TAB 3: Image -> Image -->
+        <FrameLayout
+            android:id="@+id/page_i2i"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="No 2nd reference. With one, the prompt can refer to &quot;image 1&quot; / &quot;image 2&quot;; the output follows the last image's aspect ratio."
-                    android:textSize="12sp" />
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
-                <ImageView
-                    android:id="@+id/input_preview2"
-                    android:layout_width="match_parent"
-                    android:layout_height="160dp"
-                    android:adjustViewBounds="true"
-                    android:scaleType="fitCenter"
-                    android:visibility="gone" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="#FFFFFF"
+                        android:elevation="2dp"
+                        android:orientation="vertical"
+                        android:padding="14dp">
 
-                <CheckBox
-                    android:id="@+id/ref_half"
-                    android:layout_width="match_parent"
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/i2i_ref_label"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Reference Images (0 / 5)"
+                                android:textColor="#111827"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btn_i2i_pick"
+                                android:layout_width="wrap_content"
+                                android:layout_height="36dp"
+                                android:backgroundTint="#2563EB"
+                                android:text="+ Pick Images"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btn_i2i_clear_refs"
+                                android:layout_width="wrap_content"
+                                android:layout_height="36dp"
+                                android:layout_marginStart="6dp"
+                                android:backgroundTint="#E5E7EB"
+                                android:text="Clear"
+                                android:textAllCaps="false"
+                                android:textColor="#111827"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp">
+
+                            <LinearLayout
+                                android:id="@+id/i2i_ref_strip"
+                                android:layout_width="wrap_content"
+                                android:layout_height="92dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Edit Instruction"
+                            android:textColor="#111827"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <EditText
+                            android:id="@+id/i2i_prompt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="#F3F4F6"
+                            android:gravity="top|start"
+                            android:hint="e.g. Change her hairstyle to a neat high ponytail, keep her face unchanged..."
+                            android:inputType="textMultiLine|textCapSentences"
+                            android:minLines="3"
+                            android:padding="10dp"
+                            android:textColor="#111827"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="Output Image Size"
+                            android:textColor="#111827"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <Spinner
+                            android:id="@+id/i2i_size_spinner"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="4dp" />
+
+                        <LinearLayout
+                            android:id="@+id/i2i_custom_size_row"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
+
+                            <EditText
+                                android:id="@+id/i2i_custom_w"
+                                android:layout_width="0dp"
+                                android:layout_height="42dp"
+                                android:layout_weight="1"
+                                android:background="#F3F4F6"
+                                android:hint="Width (×32)"
+                                android:inputType="number"
+                                android:paddingHorizontal="10dp"
+                                android:text="384"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:paddingHorizontal="8dp"
+                                android:text="×"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/i2i_custom_h"
+                                android:layout_width="0dp"
+                                android:layout_height="42dp"
+                                android:layout_weight="1"
+                                android:background="#F3F4F6"
+                                android:hint="Height (×32)"
+                                android:inputType="number"
+                                android:paddingHorizontal="10dp"
+                                android:text="384"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Seed"
+                                android:textColor="#111827"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/i2i_seed"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_marginHorizontal="10dp"
+                                android:layout_weight="1"
+                                android:background="#F3F4F6"
+                                android:inputType="number"
+                                android:paddingHorizontal="10dp"
+                                android:text="42"
+                                android:textSize="14sp" />
+
+                            <Button
+                                android:id="@+id/i2i_rand_seed"
+                                android:layout_width="wrap_content"
+                                android:layout_height="40dp"
+                                android:backgroundTint="#E5E7EB"
+                                android:text="Randomize"
+                                android:textAllCaps="false"
+                                android:textColor="#111827"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btn_i2i_enqueue"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="16dp"
+                            android:backgroundTint="#2563EB"
+                            android:text="Add Edit Job to Queue (2 Steps)"
+                            android:textAllCaps="false"
+                            android:textColor="#FFFFFF"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- Semi-transparent full-screen blocker when models are missing -->
+            <FrameLayout
+                android:id="@+id/i2i_blocker"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#CC111827"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="290dp"
                     android:layout_height="wrap_content"
-                    android:text="Shrink each reference to half size (less RAM/time, esp. with 2 references)" />
-            </LinearLayout>
+                    android:layout_gravity="center"
+                    android:background="#FFFFFF"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:text="Please download the model files first"
+                        android:textColor="#111827"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center"
+                        android:text="Image-to-Image requires DMD2 2-step weights, Qwen3-VL Vision Tower, and Tiny VAE."
+                        android:textColor="#6B7280"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_i2i_goto_models"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="14dp"
+                        android:backgroundTint="#2563EB"
+                        android:text="Go to About &amp; Models"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF" />
+                </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
+
+        <!-- TAB 4: Queue -->
+        <LinearLayout
+            android:id="@+id/page_queue"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="#FFFFFF"
+                android:elevation="2dp"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="10dp">
 
                 <TextView
+                    android:id="@+id/queue_summary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="0 jobs"
+                    android:textColor="#374151"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btn_queue_pause_resume"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Steps" />
+                    android:layout_height="36dp"
+                    android:backgroundTint="#D97706"
+                    android:text="Pause All"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
 
-                <EditText
-                    android:id="@+id/steps"
-                    android:layout_width="64dp"
-                    android:layout_height="wrap_content"
-                    android:inputType="number"
-                    android:text="20" />
-
-                <TextView
+                <Button
+                    android:id="@+id/btn_queue_clear_done"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:text="Seed" />
-
-                <EditText
-                    android:id="@+id/seed"
-                    android:layout_width="96dp"
-                    android:layout_height="wrap_content"
-                    android:inputType="numberSigned"
-                    android:text="42" />
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:backgroundTint="#E5E7EB"
+                    android:text="Clear Done"
+                    android:textAllCaps="false"
+                    android:textColor="#111827"
+                    android:textSize="12sp" />
             </LinearLayout>
 
-            <CheckBox
-                android:id="@+id/turbo"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="Turbo LoRA (6 fixed steps, faster, needs dit_turbo.mnn)" />
-
-            <TextView
-                android:id="@+id/hint_turbo"
+            <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="32dp"
-                android:textSize="11sp"
-                android:textColor="#888888"
-                android:visibility="gone" />
+                android:layout_height="match_parent">
 
-            <CheckBox
-                android:id="@+id/dit_2bit"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="2-bit DiT (smaller/faster, lossier — combines with Turbo)" />
-
-            <TextView
-                android:id="@+id/hint_2bit"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="32dp"
-                android:textSize="11sp"
-                android:textColor="#888888"
-                android:visibility="gone" />
-
-            <CheckBox
-                android:id="@+id/tiny_vae"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Tiny VAE (TAEQI2.1 — faster, less RAM, on GPU — recommended)" />
-
-            <TextView
-                android:id="@+id/hint_tiny_vae"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="32dp"
-                android:textSize="11sp"
-                android:textColor="#888888"
-                android:visibility="gone" />
-
-            <CheckBox
-                android:id="@+id/gpu"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="DiT on GPU (OpenCL)" />
-
-            <CheckBox
-                android:id="@+id/te_cpu"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Text encoder on CPU" />
-
-            <CheckBox
-                android:id="@+id/keep"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="Keep models in memory (faster repeat, more RAM)" />
-
-            <Button
-                android:id="@+id/generate"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Generate" />
+                <LinearLayout
+                    android:id="@+id/queue_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp" />
+            </ScrollView>
         </LinearLayout>
+    </FrameLayout>
 
-        <!-- download tab: only visible when the Download tab is active -->
-        <LinearLayout
-            android:id="@+id/panel_download"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
+    <!-- Bottom 4-Tab Navigation Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="#FFFFFF"
+        android:elevation="8dp"
+        android:orientation="horizontal">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Download from Hugging Face — DiT model(s) to fetch (pick at least one):"
-                android:textSize="12sp" />
+        <Button
+            android:id="@+id/nav_about"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:text="About &amp;\nModels"
+            android:textAllCaps="false"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
-            <CheckBox
-                android:id="@+id/dl_standard"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Standard (dit.mnn) — size unknown" />
+        <Button
+            android:id="@+id/nav_t2i"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:text="Text →\nImage"
+            android:textAllCaps="false"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
-            <CheckBox
-                android:id="@+id/dl_turbo"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="Turbo (dit_turbo.mnn) — size unknown" />
+        <Button
+            android:id="@+id/nav_i2i"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:text="Image →\nImage"
+            android:textAllCaps="false"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
-            <CheckBox
-                android:id="@+id/dl_2bit"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="2-bit (dit_2bit.mnn) — size unknown" />
-
-            <CheckBox
-                android:id="@+id/dl_2bit_turbo"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="2-bit + Turbo (dit_2bit_turbo.mnn) — size unknown" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Download from Hugging Face — VAE model(s) to fetch (pick at least one):"
-                android:textSize="12sp" />
-
-            <CheckBox
-                android:id="@+id/dl_tiny_vae"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Tiny VAE (vae_decoder_tiny.mnn + vae_encoder_tiny.mnn) — size unknown" />
-
-            <CheckBox
-                android:id="@+id/dl_real_vae"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="Real VAE (vae_decoder.mnn + vae_encoder.mnn) — size unknown" />
-
-            <Button
-                android:id="@+id/download"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Download models from Hugging Face" />
-        </LinearLayout>
-
-        <ProgressBar
-            android:id="@+id/progress"
-            style="@android:style/Widget.Material.ProgressBar.Horizontal"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:max="100" />
-
-        <TextView
-            android:id="@+id/status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textIsSelectable="true"
-            android:textSize="12sp" />
-
-        <ImageView
-            android:id="@+id/image"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:adjustViewBounds="true" />
+        <Button
+            android:id="@+id/nav_queue"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:text="Queue\n(0)"
+            android:textAllCaps="false"
+            android:textSize="11sp"
+            android:textStyle="bold" />
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

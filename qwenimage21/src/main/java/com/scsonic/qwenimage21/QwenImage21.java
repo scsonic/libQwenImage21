@@ -340,6 +340,26 @@ public final class QwenImage21 implements AutoCloseable {
         return BitmapFactory.decodeFile(outputPng.getAbsolutePath());
     }
 
+    /**
+     * Multi-reference image editing (1 to 5 reference images) at explicit output size (multiples of 32).
+     * Uses the native OpenCL layer-streaming DMD2 2-step engine when {@code dit_dmd2_2step.qi21} is present.
+     */
+    public Bitmap editMulti(String prompt, java.util.List<File> refs, int width, int height, int seed,
+                            File outputPng, ProgressListener listener) {
+        if (refs == null || refs.isEmpty()) {
+            throw new IllegalArgumentException("At least one reference image is required");
+        }
+        StringBuilder joined = new StringBuilder();
+        int count = Math.min(refs.size(), 5);
+        for (int i = 0; i < count; i++) {
+            if (i > 0) joined.append('|');
+            joined.append(refs.get(i).getAbsolutePath());
+        }
+        String settings = "image edit " + width + "x" + height + " (" + count + " ref), 2 steps";
+        run(prompt, joined.toString(), null, width, height, 2, seed, outputPng, listener, settings);
+        return BitmapFactory.decodeFile(outputPng.getAbsolutePath());
+    }
+
     /** The {@code {width, height}} an {@link #edit} of a {@code srcW}×{@code srcH} image produces at this tier. */
     public static int[] editSize(int srcW, int srcH, Size.Tier tier) {
         double ar = (double) srcW / srcH;

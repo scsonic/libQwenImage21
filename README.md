@@ -53,6 +53,17 @@ Prebuilt APK/AAR: **[Releases](https://github.com/scsonic/libQwenImage21/release
 
 *Left: Base 512×512 T2I portrait (105.4 s). Right three (each ~96 s at 384×384): hairstyle edit (high ponytail) · outfit edit (cream knit sweater & plaid scarf) · pose edit (sitting on a bench reading a book).*
 
+### Redesigned 4-Tab Demo App UI (All English)
+
+<p>
+<img src="docs/app_tab1_about.png" width="23%"/>
+<img src="docs/app_tab2_t2i.png" width="23%"/>
+<img src="docs/app_tab3_i2i.png" width="23%"/>
+<img src="docs/app_tab4_queue.png" width="23%"/>
+</p>
+
+*Left to right: **About & Models** (DMD2 HF + GitHub links, auto file check, sizes, download %) · **Text → Image** (presets 256²–1080p + Custom ×32, semi-transparent blocker when models missing) · **Image → Image** (multi-select up to 5 reference images) · **Queue** (persistent job history, Pause/Resume All, elapsed time, one-tap Retry/Re-run with randomized seed).*
+
 ### On-Device Benchmarks (QCS8550 / Snapdragon 8 Gen 2 / Adreno 740)
 
 | Mode & Resolution | Aspect | Tokens (`N`) | Text Encoder | Prefix (32L) | DiT (2 steps, 32L) | Tiny VAE | **Total** |

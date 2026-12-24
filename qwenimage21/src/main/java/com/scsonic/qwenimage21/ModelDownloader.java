@@ -84,7 +84,6 @@ public final class ModelDownloader {
      */
     public void download(File modelDir, boolean standard, boolean turbo, boolean dit2Bit, boolean dit2BitTurbo,
                          boolean editFiles, boolean tinyVae, boolean realVae, Listener listener) throws IOException {
-        cancelled = false;
         java.util.List<String> list = new java.util.ArrayList<>();
         java.util.Collections.addAll(list, QwenImage21.SHARED_FILES);
         if (standard) java.util.Collections.addAll(list, QwenImage21.STANDARD_DIT_FILES);
@@ -94,7 +93,12 @@ public final class ModelDownloader {
         if (tinyVae) java.util.Collections.addAll(list, QwenImage21.TINY_VAE_FILES);
         if (realVae) java.util.Collections.addAll(list, QwenImage21.REAL_VAE_FILES);
         if (editFiles) java.util.Collections.addAll(list, QwenImage21.EDIT_FILES);
-        String[] files = list.toArray(new String[0]);
+        downloadFiles(modelDir, list.toArray(new String[0]), listener);
+    }
+
+    /** Downloads an explicit list of relative model paths with resume and ETag verification. */
+    public void downloadFiles(File modelDir, String[] files, Listener listener) throws IOException {
+        cancelled = false;
         Remote[] remotes = new Remote[files.length];
         long total = 0;
         for (int i = 0; i < files.length; i++) {

@@ -2,586 +2,778 @@ package com.scsonic.qwenimage21.demo;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.SystemClock;
+import android.os.StatFs;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.scsonic.qwenimage21.ModelDownloader;
 import com.scsonic.qwenimage21.QwenImage21;
-import com.scsonic.qwenimage21.QwenImage21Exception;
-
-import org.json.JSONArray;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Random;
 
-public class MainActivity extends Activity {
-    private static final int REQUEST_PICK = 1;
-    private static final int REQUEST_PICK2 = 2;
-    private static final int MAX_HISTORY = 100;
+/**
+ * Redesigned 4-tab English Demo App for Qwen-Image-2.1 DMD2 2-step OpenCL Layer Streaming:
+ *   1. About & Models  (DMD2 HF + GitHub links, auto file check, sizes, live download %)
+ *   2. Text -> Image   (Presets 256..1080p + Custom x32, semi-transparent blocker if models missing)
+ *   3. Image -> Image  (Multi-select up to 5 reference images, presets + Custom x32, blocker if missing)
+ *   4. Queue           (Persistent history: Running / Queued / Done + elapsed time / Error + Retry w/ Random Seed, Pause/Resume)
+ */
+public final class MainActivity extends Activity {
+    private static final String URL_DMD2_HF = "https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps";
+    private static final String URL_GITHUB = "https://github.com/scsonic/libQwenImage21";
+    private static final int REQ_PICK_REFS = 1001;
+    private static final int MAX_REFS = 5;
 
-    private EditText prompt, steps, seed;
-    private CheckBox gpu, teCpu, keep, turbo, dit2Bit, dlStandard, dlTurbo, dl2Bit, dl2BitTurbo, refHalf, tinyVae,
-            dlTinyVae, dlRealVae;
-    private Button tabT2i, tabI2i, tabDownload, download, generate, pick2, clear2;
-    private View panelT2i, panelI2i, groupGenerate, panelDownload;
-    private Spinner ratio, tier;
-    private ProgressBar progress;
-    private TextView status, inputInfo, inputInfo2, sizeInfo, hintTurbo, hint2Bit, hintTinyVae;
-    private ImageView image, inputPreview, inputPreview2;
-    private File modelDir, inputFile, inputFile2, crashMarker;
-    private boolean editMode, downloadMode;
-    private QwenImage21 model;
-    private String modelKey;
-    private SharedPreferences prefs;
-    private String stepsBeforeTurbo = "20";
+    private static final class SizePreset {
+        final String label;
+        final int w, h;
+        final boolean custom;
+        SizePreset(String label, int w, int h, boolean custom) {
+            this.label = label; this.w = w; this.h = h; this.custom = custom;
+        }
+        @Override public String toString() { return label; }
+    }
+
+    private static final SizePreset[] PRESETS = {
+        new SizePreset("256×256  (1:1 · ~42 s)", 256, 256, false),
+        new SizePreset("320×320  (1:1 · ~45 s)", 320, 320, false),
+        new SizePreset("384×384  (1:1 · ~70 s)", 384, 384, false),
+        new SizePreset("512×512  (1:1 · ~105 s)", 512, 512, false),
+        new SizePreset("640×480  (4:3 · ~121 s)", 640, 480, false),
+        new SizePreset("480×640  (3:4 · ~122 s)", 480, 640, false),
+        new SizePreset("800×448  (16:9 · ~143 s)", 800, 448, false),
+        new SizePreset("960×544  (16:9 qHD · ~215 s)", 960, 544, false),
+        new SizePreset("1024×1024  (1:1 1 MP · ~8.8 m)", 1024, 1024, false),
+        new SizePreset("1280×736  (16:9 720p · ~7.6 m)", 1280, 736, false),
+        new SizePreset("1920×1088  (16:9 1080p · ~25.6 m)", 1920, 1088, false),
+        new SizePreset("Custom (multiple of 32)", 512, 512, true),
+    };
+
+    private static final class ModelSpec {
+        final String path;
+        final String label;
+        final long expectedBytes;
+        final boolean forEditOnly;
+        ModelSpec(String path, String label, long expectedBytes, boolean forEditOnly) {
+            this.path = path; this.label = label; this.expectedBytes = expectedBytes; this.forEditOnly = forEditOnly;
+        }
+    }
+
+    private static final ModelSpec[] MODEL_SPECS = {
+        new ModelSpec("dit_dmd2_2step.qi21", "DMD2 2-Step DiT (OpenCL Streaming)", 4_700_917_760L, false),
+        new ModelSpec("text_encoder/llm.mnn.weight", "Qwen3-VL-8B Text Encoder Weights", 4_732_532_162L, false),
+        new ModelSpec("text_encoder/embeddings_int4.bin", "Qwen3-VL Embeddings", 388_956_160L, false),
+        new ModelSpec("text_encoder/llm.mnn", "Qwen3-VL Graph", 591_728L, false),
+        new ModelSpec("text_encoder/tokenizer.txt", "Tokenizer", 3_193_555L, false),
+        new ModelSpec("text_encoder/llm_config.json", "LLM Config", 6_436L, false),
+        new ModelSpec("text_encoder/te_config.json", "Text Encoder Config", 253L, false),
+        new ModelSpec("text_encoder/te_llm_config.json", "Text Encoder LLM Config", 6_426L, false),
+        new ModelSpec("vae_decoder_tiny.mnn", "Tiny VAE Decoder (TAEQI2.1)", 15_314_004L, false),
+        new ModelSpec("vae_encoder_tiny.mnn", "Tiny VAE Encoder (TAEQI2.1)", 15_314_132L, false),
+        new ModelSpec("text_encoder/visual.mnn.weight", "Vision Tower Weights (I2I Edit)", 326_728_744L, true),
+        new ModelSpec("text_encoder/visual.mnn", "Vision Tower Graph (I2I Edit)", 562_048L, true),
+        new ModelSpec("text_encoder/te_vl_config.json", "VL Config (I2I Edit)", 400L, true),
+        new ModelSpec("text_encoder/te_vl_llm_config.json", "VL LLM Config (I2I Edit)", 6_386L, true),
+    };
+
+    private File modelDir;
+    private File refCacheDir;
+    private JobQueueManager queue;
+    private final Random rng = new Random();
+    private final List<String> selectedRefPaths = new ArrayList<>();
+
+    private View pageAbout, pageT2I, pageI2I, pageQueue;
+    private Button navAbout, navT2I, navI2I, navQueue;
+    private TextView headerStatus;
+
+    // Tab 1: About & Models
+    private TextView modelsSummary, deviceInfo, dlFileLabel, dlPercentLabel;
+    private Button btnDownloadModels;
+    private View dlProgressBox;
+    private ProgressBar dlProgressBar;
+    private LinearLayout modelFileList;
+    private ModelDownloader downloader;
+    private boolean downloading = false;
+
+    // Tab 2: T2I
+    private EditText t2iPrompt, t2iSeed, t2iCustomW, t2iCustomH;
+    private Spinner t2iSizeSpinner;
+    private View t2iCustomRow, t2iBlocker;
+
+    // Tab 3: I2I
+    private EditText i2iPrompt, i2iSeed, i2iCustomW, i2iCustomH;
+    private Spinner i2iSizeSpinner;
+    private View i2iCustomRow, i2iBlocker;
+    private TextView i2iRefLabel;
+    private LinearLayout i2iRefStrip;
+
+    // Tab 4: Queue
+    private TextView queueSummary;
+    private Button btnQueuePauseResume;
+    private LinearLayout queueList;
+
+    private int currentTab = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        prompt = findViewById(R.id.prompt);
-        steps = findViewById(R.id.steps);
-        seed = findViewById(R.id.seed);
-        gpu = findViewById(R.id.gpu);
-        teCpu = findViewById(R.id.te_cpu);
-        keep = findViewById(R.id.keep);
-        turbo = findViewById(R.id.turbo);
-        dit2Bit = findViewById(R.id.dit_2bit);
-        dlStandard = findViewById(R.id.dl_standard);
-        dlTurbo = findViewById(R.id.dl_turbo);
-        dl2Bit = findViewById(R.id.dl_2bit);
-        dl2BitTurbo = findViewById(R.id.dl_2bit_turbo);
-        tinyVae = findViewById(R.id.tiny_vae);
-        dlTinyVae = findViewById(R.id.dl_tiny_vae);
-        dlRealVae = findViewById(R.id.dl_real_vae);
-        tabT2i = findViewById(R.id.tab_t2i);
-        tabI2i = findViewById(R.id.tab_i2i);
-        tabDownload = findViewById(R.id.tab_download);
-        panelT2i = findViewById(R.id.panel_t2i);
-        panelI2i = findViewById(R.id.panel_i2i);
-        groupGenerate = findViewById(R.id.group_generate);
-        panelDownload = findViewById(R.id.panel_download);
-        hintTurbo = findViewById(R.id.hint_turbo);
-        hint2Bit = findViewById(R.id.hint_2bit);
-        hintTinyVae = findViewById(R.id.hint_tiny_vae);
-        ratio = findViewById(R.id.ratio);
-        tier = findViewById(R.id.tier);
-        download = findViewById(R.id.download);
-        generate = findViewById(R.id.generate);
-        progress = findViewById(R.id.progress);
-        status = findViewById(R.id.status);
-        inputInfo = findViewById(R.id.input_info);
-        inputInfo2 = findViewById(R.id.input_info2);
-        sizeInfo = findViewById(R.id.size_info);
-        image = findViewById(R.id.image);
-        inputPreview = findViewById(R.id.input_preview);
-        inputPreview2 = findViewById(R.id.input_preview2);
-        pick2 = findViewById(R.id.pick2);
-        clear2 = findViewById(R.id.clear2);
-        refHalf = findViewById(R.id.ref_half);
-        image.setBackgroundColor(Color.rgb(0xE0, 0xE0, 0xE0));  // shows transparent (RGBA) output
 
-        prefs = getSharedPreferences("demo", MODE_PRIVATE);
-        modelDir = new File(getExternalFilesDir(null), "qwen_image21");
-        inputFile = new File(getFilesDir(), "edit_input.img");
-        inputFile2 = new File(getFilesDir(), "edit_input2.img");
-        crashMarker = new File(getFilesDir(), "generation_in_progress.txt");
+        File base = getExternalFilesDir(null);
+        if (base == null) base = getFilesDir();
+        modelDir = new File(base, "qwen_image21");
+        modelDir.mkdirs();
+        refCacheDir = new File(base, "refs");
+        refCacheDir.mkdirs();
 
-        ratio.setAdapter(spinnerAdapter(QwenImage21.Size.Ratio.values()));
-        tier.setAdapter(spinnerAdapter(QwenImage21.Size.Tier.values()));
-        ratio.setSelection(prefs.getInt("ratio", 0));
-        tier.setSelection(prefs.getInt("tier", QwenImage21.Size.Tier.TINY.ordinal()));
-        AdapterView.OnItemSelectedListener onSize = new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                showSize();
-            }
+        queue = new JobQueueManager(this, modelDir);
+        queue.setListener(this::refreshQueueUI);
 
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        };
-        ratio.setOnItemSelectedListener(onSize);
-        tier.setOnItemSelectedListener(onSize);
-        showSize();
+        bindViews();
+        setupAboutTab();
+        setupT2ITab();
+        setupI2ITab();
+        setupQueueTab();
+        setupNavigation();
 
-        List<String> history = loadHistory();
-        prompt.setText(history.isEmpty()
-                ? "A cozy coffee shop on a rainy evening, warm light, a sign that reads \"QWEN\"" : history.get(0));
-
-        tabT2i.setOnClickListener(v -> setEditMode(false));
-        tabI2i.setOnClickListener(v -> setEditMode(true));
-        tabDownload.setOnClickListener(v -> setDownloadMode());
-        findViewById(R.id.history).setOnClickListener(v -> showHistory());
-        findViewById(R.id.pick).setOnClickListener(v -> pickImage(REQUEST_PICK));
-        pick2.setOnClickListener(v -> pickImage(REQUEST_PICK2));
-        clear2.setOnClickListener(v -> clearImage2());
-        download.setOnClickListener(v -> startDownload());
-        generate.setOnClickListener(v -> startGeneration());
-
-        refHalf.setChecked(prefs.getBoolean("refHalf", false));
-        refHalf.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("refHalf", c).apply());
-
-        dlStandard.setText(String.format("Standard (dit.mnn) — %.1f GB",
-                QwenImage21.STANDARD_DIT_SIZE_BYTES / 1e9));
-        dlTurbo.setText(String.format("Turbo (dit_turbo.mnn) — %.1f GB, 6 fixed steps",
-                QwenImage21.TURBO_DIT_SIZE_BYTES / 1e9));
-        dl2Bit.setText(String.format("2-bit (dit_2bit.mnn) — %.1f GB", QwenImage21.DIT_2BIT_SIZE_BYTES / 1e9));
-        dl2BitTurbo.setText(String.format("2-bit + Turbo (dit_2bit_turbo.mnn) — %.1f GB, 6 fixed steps",
-                QwenImage21.DIT_2BIT_TURBO_SIZE_BYTES / 1e9));
-        dlStandard.setChecked(prefs.getBoolean("dlStandard", true));
-        dlTurbo.setChecked(prefs.getBoolean("dlTurbo", false));
-        dl2Bit.setChecked(prefs.getBoolean("dl2Bit", false));
-        dl2BitTurbo.setChecked(prefs.getBoolean("dl2BitTurbo", false));
-        dlStandard.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("dlStandard", c).apply());
-        dlTurbo.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("dlTurbo", c).apply());
-        dl2Bit.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("dl2Bit", c).apply());
-        dl2BitTurbo.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("dl2BitTurbo", c).apply());
-
-        dlTinyVae.setText(String.format("Tiny VAE (vae_decoder_tiny.mnn + vae_encoder_tiny.mnn) — %.0f MB",
-                QwenImage21.TINY_VAE_SIZE_BYTES / 1e6));
-        dlRealVae.setText(String.format("Real VAE (vae_decoder.mnn + vae_encoder.mnn) — %.1f GB",
-                QwenImage21.REAL_VAE_SIZE_BYTES / 1e9));
-        dlTinyVae.setChecked(prefs.getBoolean("dlTinyVae", true));
-        dlRealVae.setChecked(prefs.getBoolean("dlRealVae", false));
-        dlTinyVae.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("dlTinyVae", c).apply());
-        dlRealVae.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("dlRealVae", c).apply());
-
-        tinyVae.setChecked(prefs.getBoolean("tinyVae", true));
-        tinyVae.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("tinyVae", c).apply());
-
-        turbo.setChecked(prefs.getBoolean("turbo", false));
-        turbo.setOnCheckedChangeListener((b, checked) -> {
-            prefs.edit().putBoolean("turbo", checked).apply();
-            if (checked) {
-                stepsBeforeTurbo = steps.getText().toString();
-                steps.setText("6");
-            } else {
-                steps.setText(stepsBeforeTurbo);
-            }
-            steps.setEnabled(!checked);
-        });
-        steps.setEnabled(!turbo.isChecked());
-        if (turbo.isChecked()) steps.setText("6");
-
-        dit2Bit.setChecked(prefs.getBoolean("dit2Bit", false));
-        dit2Bit.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean("dit2Bit", c).apply());
-
-        setEditMode(prefs.getBoolean("editMode", false));
         refreshModelStatus();
-        if (inputFile.isFile()) showInput();
-        if (inputFile2.isFile()) showInput2();
-
-        // A previous run killed by the system (low-memory killer) left its marker behind.
-        String crash = QwenImage21.readCrashMarker(crashMarker);
-        if (crash != null) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Out of memory")
-                    .setMessage(crash + "\n\nTry closing other apps, a smaller size, or turning off "
-                            + "\"Keep models in memory\".")
-                    .setPositiveButton("OK", null)
-                    .show();
-        }
+        refreshQueueUI();
+        switchTab(0);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (model != null) model.close();
+        if (downloader != null) downloader.cancel();
+        if (queue != null) queue.shutdown();
     }
 
-    // ------------------------------------------------------------------------------------------ tabs / inputs
+    private void bindViews() {
+        headerStatus = findViewById(R.id.header_status);
+        pageAbout = findViewById(R.id.page_about);
+        pageT2I = findViewById(R.id.page_t2i);
+        pageI2I = findViewById(R.id.page_i2i);
+        pageQueue = findViewById(R.id.page_queue);
 
-    private void setEditMode(boolean edit) {
-        editMode = edit;
-        downloadMode = false;
-        prefs.edit().putBoolean("editMode", edit).apply();
-        updateTabsAndPanels();
+        navAbout = findViewById(R.id.nav_about);
+        navT2I = findViewById(R.id.nav_t2i);
+        navI2I = findViewById(R.id.nav_i2i);
+        navQueue = findViewById(R.id.nav_queue);
+
+        modelsSummary = findViewById(R.id.models_summary);
+        deviceInfo = findViewById(R.id.device_info);
+        btnDownloadModels = findViewById(R.id.btn_download_models);
+        dlProgressBox = findViewById(R.id.dl_progress_box);
+        dlFileLabel = findViewById(R.id.dl_file_label);
+        dlPercentLabel = findViewById(R.id.dl_percent_label);
+        dlProgressBar = findViewById(R.id.dl_progress_bar);
+        modelFileList = findViewById(R.id.model_file_list);
+
+        t2iPrompt = findViewById(R.id.t2i_prompt);
+        t2iSeed = findViewById(R.id.t2i_seed);
+        t2iSizeSpinner = findViewById(R.id.t2i_size_spinner);
+        t2iCustomRow = findViewById(R.id.t2i_custom_size_row);
+        t2iCustomW = findViewById(R.id.t2i_custom_w);
+        t2iCustomH = findViewById(R.id.t2i_custom_h);
+        t2iBlocker = findViewById(R.id.t2i_blocker);
+
+        i2iPrompt = findViewById(R.id.i2i_prompt);
+        i2iSeed = findViewById(R.id.i2i_seed);
+        i2iSizeSpinner = findViewById(R.id.i2i_size_spinner);
+        i2iCustomRow = findViewById(R.id.i2i_custom_size_row);
+        i2iCustomW = findViewById(R.id.i2i_custom_w);
+        i2iCustomH = findViewById(R.id.i2i_custom_h);
+        i2iBlocker = findViewById(R.id.i2i_blocker);
+        i2iRefLabel = findViewById(R.id.i2i_ref_label);
+        i2iRefStrip = findViewById(R.id.i2i_ref_strip);
+
+        queueSummary = findViewById(R.id.queue_summary);
+        btnQueuePauseResume = findViewById(R.id.btn_queue_pause_resume);
+        queueList = findViewById(R.id.queue_list);
     }
 
-    private void setDownloadMode() {
-        downloadMode = true;
-        updateTabsAndPanels();
+    private void setupNavigation() {
+        navAbout.setOnClickListener(v -> switchTab(0));
+        navT2I.setOnClickListener(v -> switchTab(1));
+        navI2I.setOnClickListener(v -> switchTab(2));
+        navQueue.setOnClickListener(v -> switchTab(3));
+        findViewById(R.id.btn_t2i_goto_models).setOnClickListener(v -> switchTab(0));
+        findViewById(R.id.btn_i2i_goto_models).setOnClickListener(v -> switchTab(0));
     }
 
-    private void updateTabsAndPanels() {
-        groupGenerate.setVisibility(downloadMode ? View.GONE : View.VISIBLE);
-        panelDownload.setVisibility(downloadMode ? View.VISIBLE : View.GONE);
-        panelT2i.setVisibility(!downloadMode && !editMode ? View.VISIBLE : View.GONE);
-        panelI2i.setVisibility(!downloadMode && editMode ? View.VISIBLE : View.GONE);
-        tabT2i.setAlpha(!downloadMode && !editMode ? 1f : 0.5f);
-        tabI2i.setAlpha(!downloadMode && editMode ? 1f : 0.5f);
-        tabDownload.setAlpha(downloadMode ? 1f : 0.5f);
-        generate.setText(editMode ? "Edit image" : "Generate");
-        prompt.setHint(editMode ? "Describe the edit, e.g. \"Change the background to a sunset beach\"" : "Prompt");
-    }
+    private void switchTab(int idx) {
+        currentTab = idx;
+        pageAbout.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        pageT2I.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        pageI2I.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        pageQueue.setVisibility(idx == 3 ? View.VISIBLE : View.GONE);
 
-    private <T> ArrayAdapter<T> spinnerAdapter(T[] items) {
-        ArrayAdapter<T> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        return a;
-    }
-
-    private QwenImage21.Size selectedSize() {
-        return QwenImage21.Size.of((QwenImage21.Size.Ratio) ratio.getSelectedItem(),
-                (QwenImage21.Size.Tier) tier.getSelectedItem());
-    }
-
-    private QwenImage21.Size.Tier selectedTier() {
-        return (QwenImage21.Size.Tier) tier.getSelectedItem();
-    }
-
-    /** Shows the exact output size, since rounding each side to 32 only approximates the ratio at small sizes. */
-    private void showSize() {
-        if (ratio.getSelectedItem() == null || tier.getSelectedItem() == null) return;
-        QwenImage21.Size s = selectedSize();
-        sizeInfo.setText(String.format("Output %d×%d · %d latent tokens per step", s.width, s.height, s.tokens()));
-        if (inputFile.isFile()) showInput();
-        if (inputFile2.isFile()) showInput2();
-    }
-
-    private void pickImage(int requestCode) {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("image/*");
-        startActivityForResult(Intent.createChooser(intent, "Choose image"), requestCode);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if ((requestCode != REQUEST_PICK && requestCode != REQUEST_PICK2) || resultCode != RESULT_OK || data == null
-                || data.getData() == null) {
-            return;
+        Button[] tabs = {navAbout, navT2I, navI2I, navQueue};
+        for (int i = 0; i < tabs.length; i++) {
+            tabs[i].setTextColor(i == idx ? Color.parseColor("#2563EB") : Color.parseColor("#6B7280"));
+            tabs[i].setBackgroundColor(i == idx ? Color.parseColor("#EFF6FF") : Color.TRANSPARENT);
         }
-        File dest = requestCode == REQUEST_PICK ? inputFile : inputFile2;
-        Uri uri = data.getData();
-        try (InputStream in = getContentResolver().openInputStream(uri);
-             OutputStream out = new FileOutputStream(dest)) {
-            byte[] buf = new byte[1 << 16];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        } catch (Exception e) {
-            status.setText("Cannot read image: " + e.getMessage());
-            return;
-        }
-        if (requestCode == REQUEST_PICK) showInput(); else showInput2();
+        if (idx == 0) refreshModelStatus();
+        if (idx == 3) refreshQueueUI();
     }
 
-    private void clearImage2() {
-        if (inputFile2.isFile()) inputFile2.delete();
-        inputPreview2.setVisibility(View.GONE);
-        inputInfo2.setText("No 2nd reference. With one, the prompt can refer to \"image 1\" / \"image 2\"; the "
-                + "output follows the last image's aspect ratio.");
-        if (inputFile.isFile()) showInput();  // image 1 alone decides the output again
+    // ------------------------------------------------------------------ TAB 1: About & Models
+
+    private void setupAboutTab() {
+        findViewById(R.id.btn_link_hf).setOnClickListener(v -> openUrl(URL_DMD2_HF));
+        findViewById(R.id.btn_link_github).setOnClickListener(v -> openUrl(URL_GITHUB));
+        findViewById(R.id.btn_refresh_models).setOnClickListener(v -> {
+            refreshModelStatus();
+            Toast.makeText(this, "Model status refreshed", Toast.LENGTH_SHORT).show();
+        });
+        btnDownloadModels.setOnClickListener(v -> {
+            if (downloading) {
+                if (downloader != null) downloader.cancel();
+            } else {
+                startModelDownload();
+            }
+        });
     }
 
-    private void showInput() {
-        BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inSampleSize = 4;
-        Bitmap bmp = BitmapFactory.decodeFile(inputFile.getAbsolutePath(), o);
-        if (bmp == null) {
-            inputInfo.setText("Unsupported image");
-            return;
-        }
-        inputPreview.setImageBitmap(bmp);
-        BitmapFactory.Options b = new BitmapFactory.Options();
-        b.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(inputFile.getAbsolutePath(), b);
-        boolean decidesOutput = !inputFile2.isFile();
-        if (decidesOutput) {
-            int[] out = QwenImage21.editSize(b.outWidth, b.outHeight, selectedTier());
-            inputInfo.setText(String.format("Reference 1: %d×%d → output %d×%d", b.outWidth, b.outHeight, out[0],
-                    out[1]));
-        } else {
-            inputInfo.setText(String.format("Reference 1: %d×%d", b.outWidth, b.outHeight));
-        }
-    }
-
-    /** Reference 2, when present, is the *last* reference, so it (not reference 1) decides the output's aspect. */
-    private void showInput2() {
-        BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inSampleSize = 4;
-        Bitmap bmp = BitmapFactory.decodeFile(inputFile2.getAbsolutePath(), o);
-        if (bmp == null) {
-            inputInfo2.setText("Unsupported image");
-            return;
-        }
-        inputPreview2.setVisibility(View.VISIBLE);
-        inputPreview2.setImageBitmap(bmp);
-        BitmapFactory.Options b = new BitmapFactory.Options();
-        b.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(inputFile2.getAbsolutePath(), b);
-        int[] out = QwenImage21.editSize(b.outWidth, b.outHeight, selectedTier());
-        inputInfo2.setText(String.format("Reference 2: %d×%d → output %d×%d", b.outWidth, b.outHeight, out[0],
-                out[1]));
-        if (inputFile.isFile()) showInput();  // reference 1's info no longer claims to decide the output
-    }
-
-    // ------------------------------------------------------------------------------------------ prompt history
-
-    private List<String> loadHistory() {
-        List<String> list = new ArrayList<>();
+    private void openUrl(String url) {
         try {
-            JSONArray a = new JSONArray(prefs.getString("history", "[]"));
-            for (int i = 0; i < a.length(); i++) list.add(a.getString(i));
-        } catch (Exception ignored) {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Cannot open link: " + url, Toast.LENGTH_SHORT).show();
         }
-        return list;
     }
 
-    /** Newest first; a prompt already in the list is not added again. */
-    private void addHistory(String text) {
-        List<String> list = loadHistory();
-        if (text.isEmpty() || list.contains(text)) return;
-        list.add(0, text);
-        while (list.size() > MAX_HISTORY) list.remove(list.size() - 1);
-        prefs.edit().putString("history", new JSONArray(list).toString()).apply();
-    }
-
-    private void showHistory() {
-        List<String> list = loadHistory();
-        if (list.isEmpty()) {
-            new AlertDialog.Builder(this).setMessage("No prompts yet").setPositiveButton("OK", null).show();
-            return;
+    private boolean hasAllT2IModels() {
+        for (ModelSpec s : MODEL_SPECS) {
+            if (!s.forEditOnly && !new File(modelDir, s.path).isFile()) return false;
         }
-        String[] items = list.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-                .setTitle("Prompt history")
-                .setItems(items, (d, which) -> prompt.setText(items[which]))
-                .setNegativeButton("Close", null)
-                .setNeutralButton("Clear", (d, w) -> prefs.edit().remove("history").apply())
-                .show();
-    }
-
-    // ------------------------------------------------------------------------------------------ models
-
-    /** True if at least one of the 4 DiT variants is fully downloaded. Also grays out (and explains) any
-     * generate-page option whose model file(s) aren't downloaded yet. */
-    private boolean refreshModelStatus() {
-        String missingStd = QwenImage21.missingStandardDitFiles(modelDir);
-        String missingTurbo = QwenImage21.missingTurboDitFiles(modelDir);
-        String missing2Bit = QwenImage21.missing2BitDitFiles(modelDir);
-        String missing2BitTurbo = QwenImage21.missing2BitTurboDitFiles(modelDir);
-        String missingTinyVae = QwenImage21.missingTinyVaeFiles(modelDir);
-        String missingRealVae = QwenImage21.missingRealVaeFiles(modelDir);
-        String missingEdit = QwenImage21.missingEditFiles(modelDir);
-
-        setCheckboxAvailability(turbo, hintTurbo, missingTurbo == null || missing2BitTurbo == null,
-                "Needs dit_turbo.mnn or dit_2bit_turbo.mnn — check it in the Download tab.");
-        setCheckboxAvailability(dit2Bit, hint2Bit, missing2Bit == null || missing2BitTurbo == null,
-                "Needs dit_2bit.mnn or dit_2bit_turbo.mnn — check it in the Download tab.");
-        setCheckboxAvailability(tinyVae, hintTinyVae, missingTinyVae == null,
-                "Needs vae_decoder_tiny.mnn + vae_encoder_tiny.mnn — check it in the Download tab.");
-
-        if (missingStd != null && missingTurbo != null && missing2Bit != null && missing2BitTurbo != null) {
-            status.setText("Models not found in " + modelDir + "\nMissing: " + missingStd
-                    + "\n\nTap Download, or push them with:\nhf download " + ModelDownloader.DEFAULT_REPO
-                    + " --local-dir qwen_image21\nadb push qwen_image21 " + modelDir.getParent() + "/");
-            return false;
-        }
-        if (missingTinyVae != null && missingRealVae != null) {
-            status.setText("No VAE downloaded in " + modelDir + "\nMissing: " + missingTinyVae
-                    + "\n\nCheck Tiny VAE and/or Real VAE above and tap Download.");
-            return false;
-        }
-        status.setText("Models: " + modelDir
-                + "\nStandard model (dit.mnn): " + (missingStd == null ? "ready" : "not downloaded")
-                + "\nTurbo model (dit_turbo.mnn): " + (missingTurbo == null ? "ready" : "not downloaded")
-                + "\n2-bit model (dit_2bit.mnn): " + (missing2Bit == null ? "ready" : "not downloaded")
-                + "\n2-bit + Turbo model (dit_2bit_turbo.mnn): " + (missing2BitTurbo == null ? "ready" : "not downloaded")
-                + "\nTiny VAE: " + (missingTinyVae == null ? "ready" : "not downloaded")
-                + "\nReal VAE: " + (missingRealVae == null ? "ready" : "not downloaded")
-                + (missingEdit != null ? "\nImage edit needs: " + missingEdit : "")
-                + "\nFree memory: " + QwenImage21.availableMemoryMB() + " MB");
         return true;
     }
 
-    /** Disables {@code box} (and unchecks it) when its model file(s) aren't downloaded, showing {@code hint}
-     * explaining what's missing; re-enables and hides the hint otherwise. */
-    private void setCheckboxAvailability(CheckBox box, TextView hint, boolean usable, String hintText) {
-        box.setEnabled(usable);
-        if (!usable) {
-            box.setChecked(false);
-            hint.setText(hintText);
+    private boolean hasAllI2IModels() {
+        for (ModelSpec s : MODEL_SPECS) {
+            if (!new File(modelDir, s.path).isFile()) return false;
         }
-        hint.setVisibility(usable ? View.GONE : View.VISIBLE);
+        return true;
     }
 
-    private void setBusy(boolean busy) {
-        download.setEnabled(!busy);
-        generate.setEnabled(!busy);
-        tabT2i.setEnabled(!busy);
-        tabI2i.setEnabled(!busy);
-        tabDownload.setEnabled(!busy);
+    private void refreshModelStatus() {
+        int present = 0;
+        long bytesOnDisk = 0;
+        long totalExpected = 0;
+        modelFileList.removeAllViews();
+
+        for (ModelSpec s : MODEL_SPECS) {
+            File f = new File(modelDir, s.path);
+            boolean ok = f.isFile() && f.length() > 0;
+            if (ok) {
+                present++;
+                bytesOnDisk += f.length();
+            }
+            totalExpected += s.expectedBytes;
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(8, 14, 8, 14);
+            row.setBackgroundColor(Color.WHITE);
+
+            LinearLayout left = new LinearLayout(this);
+            left.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            left.setLayoutParams(lp);
+
+            TextView title = new TextView(this);
+            title.setText(s.label);
+            title.setTextColor(Color.parseColor("#111827"));
+            title.setTextSize(13f);
+
+            TextView sub = new TextView(this);
+            sub.setText(s.path + " · " + formatSize(ok ? f.length() : s.expectedBytes));
+            sub.setTextColor(Color.parseColor("#6B7280"));
+            sub.setTextSize(11f);
+
+            left.addView(title);
+            left.addView(sub);
+
+            TextView badge = new TextView(this);
+            badge.setText(ok ? "READY" : "MISSING");
+            badge.setTextSize(11f);
+            badge.setPadding(14, 5, 14, 5);
+            badge.setTextColor(ok ? Color.parseColor("#065F46") : Color.parseColor("#991B1B"));
+            badge.setBackgroundColor(ok ? Color.parseColor("#D1FAE5") : Color.parseColor("#FEE2E2"));
+
+            row.addView(left);
+            row.addView(badge);
+            row.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle(s.label)
+                    .setMessage("Relative path: " + s.path
+                            + "\nFull path: " + f.getAbsolutePath()
+                            + "\nStatus: " + (ok ? "Present on device" : "Missing")
+                            + "\nSize: " + formatSize(ok ? f.length() : s.expectedBytes))
+                    .setPositiveButton("OK", null)
+                    .show());
+
+            modelFileList.addView(row);
+            View div = new View(this);
+            div.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            div.setBackgroundColor(Color.parseColor("#F3F4F6"));
+            modelFileList.addView(div);
+        }
+
+        boolean t2iReady = hasAllT2IModels();
+        boolean i2iReady = hasAllI2IModels();
+        modelsSummary.setText(present + " / " + MODEL_SPECS.length + " ready (" + formatSize(bytesOnDisk) + ")");
+        modelsSummary.setTextColor(i2iReady ? Color.parseColor("#059669") : Color.parseColor("#D97706"));
+
+        int freeRamMb = QwenImage21.availableMemoryMB();
+        long freeStorage = 0;
+        try {
+            StatFs sf = new StatFs(modelDir.getAbsolutePath());
+            freeStorage = sf.getAvailableBytes();
+        } catch (Exception ignored) {}
+        deviceInfo.setText(String.format(Locale.US, "Free RAM: %d MB · Free Storage: %s · Total Package: %s",
+                freeRamMb, formatSize(freeStorage), formatSize(totalExpected)));
+
+        headerStatus.setText(i2iReady ? "Models Ready" : (t2iReady ? "T2I Ready" : "Models Missing"));
+        headerStatus.setTextColor(i2iReady ? Color.parseColor("#34D399") : Color.parseColor("#FBBF24"));
+
+        btnDownloadModels.setText(downloading ? "Cancel Download" : (i2iReady ? "Verify / Re-download" : "Download Missing Models"));
+        t2iBlocker.setVisibility(t2iReady ? View.GONE : View.VISIBLE);
+        i2iBlocker.setVisibility(i2iReady ? View.GONE : View.VISIBLE);
     }
 
-    private void startDownload() {
-        final boolean wantStandard = dlStandard.isChecked();
-        final boolean wantTurbo = dlTurbo.isChecked();
-        final boolean want2Bit = dl2Bit.isChecked();
-        final boolean want2BitTurbo = dl2BitTurbo.isChecked();
-        final boolean wantTinyVae = dlTinyVae.isChecked();
-        final boolean wantRealVae = dlRealVae.isChecked();
-        if (!wantStandard && !wantTurbo && !want2Bit && !want2BitTurbo) {
-            showError("Nothing selected", "Check at least one DiT model above first.");
+    private void startModelDownload() {
+        List<String> missing = new ArrayList<>();
+        for (ModelSpec s : MODEL_SPECS) {
+            if (!new File(modelDir, s.path).isFile()) missing.add(s.path);
+        }
+        if (missing.isEmpty()) {
+            Toast.makeText(this, "All model files are already present!", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!wantTinyVae && !wantRealVae) {
-            showError("Nothing selected", "Check Tiny VAE and/or Real VAE above first.");
-            return;
-        }
-        setBusy(true);
-        progress.setProgress(0);
+        downloading = true;
+        dlProgressBox.setVisibility(View.VISIBLE);
+        dlProgressBar.setProgress(0);
+        dlPercentLabel.setText("0%");
+        dlFileLabel.setText("Connecting to Hugging Face...");
+        btnDownloadModels.setText("Cancel Download");
+
+        downloader = new ModelDownloader();
         new Thread(() -> {
+            String err = null;
             try {
-                new ModelDownloader().download(modelDir, wantStandard, wantTurbo, want2Bit, want2BitTurbo, true,
-                        wantTinyVae, wantRealVae, (file, done, total) -> runOnUiThread(() -> {
-                    progress.setProgress((int) (100 * done / Math.max(1, total)));
-                    // file is "verifying <name>" while an existing file is checked against the repo
-                    status.setText(String.format("%s %s\n%.2f / %.2f GB", file.startsWith("verifying ") ? "Checking"
-                            : "Downloading", file.replaceFirst("^verifying ", ""), done / 1e9, total / 1e9));
-                }));
-                runOnUiThread(this::refreshModelStatus);
+                downloader.downloadFiles(modelDir, missing.toArray(new String[0]), (file, done, total) -> {
+                    int pct = total > 0 ? (int) Math.min(100, (done * 100L) / total) : 0;
+                    runOnUiThread(() -> {
+                        dlProgressBar.setProgress(pct);
+                        dlPercentLabel.setText(pct + "%");
+                        dlFileLabel.setText(file + " (" + formatSize(done) + " / " + formatSize(total) + ")");
+                    });
+                });
             } catch (Exception e) {
-                runOnUiThread(() -> status.setText("Download failed: " + e.getMessage() + "\nTap Download to resume."));
-            } finally {
-                runOnUiThread(() -> setBusy(false));
+                err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }
-        }, "model-download").start();
-    }
-
-    // ------------------------------------------------------------------------------------------ generation
-
-    private void startGeneration() {
-        if (!refreshModelStatus()) return;
-        final boolean useTurbo = turbo.isChecked();
-        final boolean use2Bit = dit2Bit.isChecked();
-        final boolean useTinyVae = tinyVae.isChecked();
-        String ditLabel = (use2Bit ? "2-bit" : "Standard") + (useTurbo ? " + Turbo" : "");
-        String missingDit = use2Bit
-                ? (useTurbo ? QwenImage21.missing2BitTurboDitFiles(modelDir) : QwenImage21.missing2BitDitFiles(modelDir))
-                : (useTurbo ? QwenImage21.missingTurboDitFiles(modelDir) : QwenImage21.missingStandardDitFiles(modelDir));
-        if (missingDit != null) {
-            showError("Missing files", ditLabel + " model needs: " + missingDit
-                    + "\n\nCheck it above and tap Download.");
-            return;
-        }
-        String missingVae = useTinyVae ? QwenImage21.missingTinyVaeFiles(modelDir)
-                : QwenImage21.missingRealVaeFiles(modelDir);
-        if (missingVae != null) {
-            showError("Missing files", (useTinyVae ? "Tiny" : "Real") + " VAE needs: " + missingVae
-                    + "\n\nCheck it above and tap Download.");
-            return;
-        }
-        if (editMode && QwenImage21.missingEditFiles(modelDir) != null) {
-            showError("Missing files", "Image edit needs: " + QwenImage21.missingEditFiles(modelDir));
-            return;
-        }
-        if (editMode && !inputFile.isFile()) {
-            showError("No input image", "Choose an input image first.");
-            return;
-        }
-        final String text = prompt.getText().toString().trim();
-        addHistory(text);
-        final boolean edit = editMode;
-        final boolean hasRef2 = edit && inputFile2.isFile();
-        final int nSteps = useTurbo ? 6 : parse(steps, 20);
-        final int nSeed = parse(seed, 42);
-        final QwenImage21.Size sz = selectedSize();
-        prefs.edit().putInt("ratio", ratio.getSelectedItemPosition())
-                .putInt("tier", tier.getSelectedItemPosition()).apply();
-        final QwenImage21.Options options = new QwenImage21.Options();
-        options.useGpu = gpu.isChecked();
-        options.textEncoderOnCpu = teCpu.isChecked();
-        options.keepModelsLoaded = keep.isChecked();
-        options.turbo = useTurbo;
-        options.dit2Bit = use2Bit;
-        options.refSize = refHalf.isChecked() ? QwenImage21.RefSize.HALF : QwenImage21.RefSize.FULL;
-        options.tinyVae = useTinyVae;
-        // vaeOnCpu is fixed at construction (see Options#vaeOnCpu): GPU is only safe with the tiny VAE, so force
-        // CPU whenever the real VAE is selected, regardless of this instance's default.
-        options.vaeOnCpu = !useTinyVae;
-        options.crashMarkerFile = crashMarker;
-        final String key = options.useGpu + "," + options.textEncoderOnCpu + "," + options.keepModelsLoaded
-                + "," + options.turbo + "," + options.dit2Bit + "," + options.vaeOnCpu;
-        final File out = new File(getExternalFilesDir(null), "outputs/qwen_" + System.currentTimeMillis() + ".png");
-
-        setBusy(true);
-        progress.setProgress(0);
-        String modelNote = (use2Bit ? "2-bit, " : "") + (useTurbo ? "turbo LoRA, " : "") + (useTinyVae ? "" : "real VAE, ");
-        status.setText(edit ? "Editing" + (hasRef2 ? " (2 references)" : "") + "… (" + modelNote
-                        + "text encoder + vision → VAE encoder → DiT " + nSteps + " steps → VAE)"
-                : "Generating " + sz.width + "×" + sz.height + "… (" + modelNote + "text encoder → DiT " + nSteps
-                        + " steps → VAE)");
-        final long start = SystemClock.elapsedRealtime();
-        new Thread(() -> {
-            Bitmap bmp = null;
-            QwenImage21Exception error = null;
-            try {
-                if (model == null || !key.equals(modelKey)) {
-                    if (model != null) model.close();
-                    model = new QwenImage21(modelDir, options);
-                    modelKey = key;
-                }
-                QwenImage21.ProgressListener listener = p -> runOnUiThread(() -> progress.setProgress(p));
-                bmp = edit ? model.edit(text, inputFile, hasRef2 ? inputFile2 : null, sz.tier, nSteps, nSeed, out,
-                                listener)
-                        : model.generate(text, sz, nSteps, nSeed, out, listener);
-            } catch (QwenImage21Exception e) {
-                error = e;
-            } catch (RuntimeException e) {
-                error = new QwenImage21Exception(QwenImage21Exception.RUNTIME_ERROR, String.valueOf(e.getMessage()));
-            }
-            final Bitmap result = bmp;
-            final QwenImage21Exception err = error;
-            final double sec = (SystemClock.elapsedRealtime() - start) / 1000.0;
+            String finalErr = err;
             runOnUiThread(() -> {
-                setBusy(false);
-                if (result != null) {
-                    image.setImageBitmap(result);
-                    status.setText(String.format("Done in %.1f s (seed %d)\n%s", sec, nSeed, out));
-                } else if (err != null && err.isOutOfMemory()) {
-                    status.setText(String.format("Out of memory after %.1f s", sec));
-                    showError("Out of memory", err.getMessage()
-                            + "\n\nClose other apps or pick a smaller size, then tap the button again.");
+                downloading = false;
+                dlProgressBox.setVisibility(View.GONE);
+                refreshModelStatus();
+                if (finalErr != null) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Download Note")
+                            .setMessage(finalErr + "\n\nFor dit_dmd2_2step.qi21, you can also push it via adb into:\n"
+                                    + modelDir.getAbsolutePath())
+                            .setPositiveButton("OK", null)
+                            .show();
                 } else {
-                    status.setText(String.format("Failed after %.1f s", sec));
-                    showError("Generation failed", (err != null ? err.getMessage() : "unknown error")
-                            + "\n\nSee logcat tags QwenImage21 / MNNJNI.");
+                    Toast.makeText(this, "Download complete!", Toast.LENGTH_LONG).show();
                 }
             });
-        }, "qwen-image").start();
+        }, "Qi21Download").start();
     }
 
-    private void showError(String title, String message) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null).show();
+    // ------------------------------------------------------------------ TAB 2: Text -> Image
+
+    private void setupT2ITab() {
+        ArrayAdapter<SizePreset> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, PRESETS);
+        t2iSizeSpinner.setAdapter(adapter);
+        t2iSizeSpinner.setSelection(1);  // Default 320x320 (~45s)
+        t2iSizeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                t2iCustomRow.setVisibility(PRESETS[pos].custom ? View.VISIBLE : View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+
+        findViewById(R.id.t2i_rand_seed).setOnClickListener(v ->
+                t2iSeed.setText(String.valueOf(1 + rng.nextInt(999_999))));
+
+        findViewById(R.id.btn_t2i_enqueue).setOnClickListener(v -> {
+            String prompt = t2iPrompt.getText().toString().trim();
+            if (prompt.isEmpty()) {
+                Toast.makeText(this, "Please enter a prompt", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int[] wh = resolveSize(t2iSizeSpinner, t2iCustomW, t2iCustomH);
+            int seed = parseIntOr(t2iSeed.getText().toString(), 42);
+            queue.enqueue(JobQueueManager.Mode.T2I, prompt, null, wh[0], wh[1], seed);
+            Toast.makeText(this, "Added " + wh[0] + "×" + wh[1] + " job to Queue", Toast.LENGTH_SHORT).show();
+            switchTab(3);
+        });
     }
 
-    private static int parse(EditText e, int def) {
-        try {
-            return Integer.parseInt(e.getText().toString().trim());
-        } catch (NumberFormatException ex) {
-            return def;
+    // ------------------------------------------------------------------ TAB 3: Image -> Image
+
+    private void setupI2ITab() {
+        ArrayAdapter<SizePreset> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, PRESETS);
+        i2iSizeSpinner.setAdapter(adapter);
+        i2iSizeSpinner.setSelection(2);  // Default 384x384
+        i2iSizeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                i2iCustomRow.setVisibility(PRESETS[pos].custom ? View.VISIBLE : View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+
+        findViewById(R.id.i2i_rand_seed).setOnClickListener(v ->
+                i2iSeed.setText(String.valueOf(1 + rng.nextInt(999_999))));
+
+        findViewById(R.id.btn_i2i_pick).setOnClickListener(v -> {
+            if (selectedRefPaths.size() >= MAX_REFS) {
+                Toast.makeText(this, "Maximum " + MAX_REFS + " reference images allowed", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(intent, REQ_PICK_REFS);
+        });
+
+        findViewById(R.id.btn_i2i_clear_refs).setOnClickListener(v -> {
+            selectedRefPaths.clear();
+            refreshRefStrip();
+        });
+
+        findViewById(R.id.btn_i2i_enqueue).setOnClickListener(v -> {
+            if (selectedRefPaths.isEmpty()) {
+                Toast.makeText(this, "Please select 1 to " + MAX_REFS + " reference images", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String prompt = i2iPrompt.getText().toString().trim();
+            if (prompt.isEmpty()) {
+                Toast.makeText(this, "Please enter an edit instruction", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int[] wh = resolveSize(i2iSizeSpinner, i2iCustomW, i2iCustomH);
+            int seed = parseIntOr(i2iSeed.getText().toString(), 42);
+            queue.enqueue(JobQueueManager.Mode.I2I, prompt, new ArrayList<>(selectedRefPaths), wh[0], wh[1], seed);
+            Toast.makeText(this, "Added Edit job (" + selectedRefPaths.size() + " ref) to Queue", Toast.LENGTH_SHORT).show();
+            switchTab(3);
+        });
+        refreshRefStrip();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_PICK_REFS && res == RESULT_OK && data != null) {
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount() && selectedRefPaths.size() < MAX_REFS; i++) {
+                    String p = copyUriToCache(clip.getItemAt(i).getUri());
+                    if (p != null) selectedRefPaths.add(p);
+                }
+            } else if (data.getData() != null && selectedRefPaths.size() < MAX_REFS) {
+                String p = copyUriToCache(data.getData());
+                if (p != null) selectedRefPaths.add(p);
+            }
+            refreshRefStrip();
         }
+    }
+
+    private String copyUriToCache(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            File dst = new File(refCacheDir, "ref_" + System.currentTimeMillis() + "_" + rng.nextInt(1000) + ".png");
+            Bitmap bmp = BitmapFactory.decodeStream(in);
+            if (bmp == null) return null;
+            try (FileOutputStream out = new FileOutputStream(dst)) {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+            return dst.getAbsolutePath();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void refreshRefStrip() {
+        i2iRefLabel.setText("Reference Images (" + selectedRefPaths.size() + " / " + MAX_REFS + ")");
+        i2iRefStrip.removeAllViews();
+        if (selectedRefPaths.isEmpty()) {
+            TextView tv = new TextView(this);
+            tv.setText("No images selected. Tap '+ Pick Images' (up to 5).");
+            tv.setTextColor(Color.parseColor("#9CA3AF"));
+            tv.setTextSize(12f);
+            i2iRefStrip.addView(tv);
+            return;
+        }
+        int sz = dp(82);
+        for (int i = 0; i < selectedRefPaths.size(); i++) {
+            final int idx = i;
+            FrameLayout box = new FrameLayout(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+            lp.setMargins(0, 0, dp(8), 0);
+            box.setLayoutParams(lp);
+
+            ImageView iv = new ImageView(this);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(sz, sz));
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            BitmapFactory.Options bo = new BitmapFactory.Options();
+            bo.inSampleSize = 2;
+            iv.setImageBitmap(BitmapFactory.decodeFile(selectedRefPaths.get(i), bo));
+
+            TextView badge = new TextView(this);
+            badge.setText(" #" + (i + 1) + " × ");
+            badge.setTextColor(Color.WHITE);
+            badge.setTextSize(10f);
+            badge.setBackgroundColor(Color.parseColor("#AA111827"));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+            badge.setLayoutParams(blp);
+
+            box.addView(iv);
+            box.addView(badge);
+            box.setOnClickListener(v -> {
+                selectedRefPaths.remove(idx);
+                refreshRefStrip();
+            });
+            i2iRefStrip.addView(box);
+        }
+    }
+
+    // ------------------------------------------------------------------ TAB 4: Queue
+
+    private void setupQueueTab() {
+        btnQueuePauseResume.setOnClickListener(v -> {
+            if (queue.isPaused()) {
+                queue.resumeAll();
+            } else {
+                queue.pauseAll();
+            }
+        });
+        findViewById(R.id.btn_queue_clear_done).setOnClickListener(v -> queue.clearCompleted());
+    }
+
+    private void refreshQueueUI() {
+        List<JobQueueManager.Job> list = queue.snapshot();
+        int running = 0, queued = 0, done = 0, err = 0;
+        for (JobQueueManager.Job j : list) {
+            if (j.status == JobQueueManager.Status.RUNNING) running++;
+            else if (j.status == JobQueueManager.Status.QUEUED) queued++;
+            else if (j.status == JobQueueManager.Status.DONE) done++;
+            else err++;
+        }
+
+        navQueue.setText("Queue\n(" + (running + queued) + ")");
+        boolean paused = queue.isPaused();
+        queueSummary.setText(String.format(Locale.US, "%sRun:%d · Wait:%d · Done:%d · Err:%d",
+                paused ? "[PAUSED] " : "", running, queued, done, err));
+        btnQueuePauseResume.setText(paused ? "Resume All" : "Pause All");
+        btnQueuePauseResume.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                paused ? Color.parseColor("#059669") : Color.parseColor("#D97706")));
+
+        queueList.removeAllViews();
+        if (list.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No generation jobs yet.\nCreate a task in Text → Image or Image → Image.");
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(48), 0, 0);
+            empty.setTextColor(Color.parseColor("#6B7280"));
+            queueList.addView(empty);
+            return;
+        }
+
+        for (JobQueueManager.Job j : list) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundColor(Color.WHITE);
+            card.setElevation(dp(2));
+            card.setPadding(dp(12), dp(12), dp(12), dp(12));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.setMargins(0, 0, 0, dp(10));
+            card.setLayoutParams(clp);
+
+            // Top row: mode/size/seed + status badge
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView meta = new TextView(this);
+            String modeStr = j.mode == JobQueueManager.Mode.I2I
+                    ? ("I2I (" + j.refPaths.size() + " ref)") : "T2I";
+            meta.setText(modeStr + " · " + j.width + "×" + j.height + " · seed " + j.seed);
+            meta.setTextColor(Color.parseColor("#111827"));
+            meta.setTextSize(13f);
+            meta.setTypeface(null, android.graphics.Typeface.BOLD);
+            meta.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView st = new TextView(this);
+            st.setTextSize(11f);
+            st.setPadding(12, 4, 12, 4);
+            if (j.status == JobQueueManager.Status.RUNNING) {
+                st.setText(String.format(Locale.US, "RUNNING %d%% (%.0fs)", j.progress, j.elapsedMs / 1000.0));
+                st.setTextColor(Color.parseColor("#1D4ED8"));
+                st.setBackgroundColor(Color.parseColor("#DBEAFE"));
+            } else if (j.status == JobQueueManager.Status.QUEUED) {
+                st.setText(paused ? "PAUSED" : "QUEUED");
+                st.setTextColor(Color.parseColor("#92400E"));
+                st.setBackgroundColor(Color.parseColor("#FEF3C7"));
+            } else if (j.status == JobQueueManager.Status.DONE) {
+                st.setText(String.format(Locale.US, "DONE · %.1f s", j.elapsedMs / 1000.0));
+                st.setTextColor(Color.parseColor("#065F46"));
+                st.setBackgroundColor(Color.parseColor("#D1FAE5"));
+            } else {
+                st.setText("ERROR");
+                st.setTextColor(Color.parseColor("#991B1B"));
+                st.setBackgroundColor(Color.parseColor("#FEE2E2"));
+            }
+            top.addView(meta);
+            top.addView(st);
+            card.addView(top);
+
+            TextView promptTv = new TextView(this);
+            promptTv.setText(j.prompt);
+            promptTv.setTextColor(Color.parseColor("#4B5563"));
+            promptTv.setTextSize(12f);
+            promptTv.setMaxLines(2);
+            promptTv.setPadding(0, dp(4), 0, dp(6));
+            card.addView(promptTv);
+
+            if (j.status == JobQueueManager.Status.RUNNING) {
+                ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                pb.setMax(100);
+                pb.setProgress(j.progress);
+                card.addView(pb);
+            } else if (j.status == JobQueueManager.Status.DONE && !j.outputPath.isEmpty() && new File(j.outputPath).isFile()) {
+                ImageView thumb = new ImageView(this);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(180));
+                ilp.setMargins(0, dp(4), 0, dp(6));
+                thumb.setLayoutParams(ilp);
+                thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                thumb.setBackgroundColor(Color.parseColor("#F3F4F6"));
+                thumb.setImageBitmap(BitmapFactory.decodeFile(j.outputPath));
+                thumb.setOnClickListener(v -> showFullImage(j));
+                card.addView(thumb);
+            } else if (j.status == JobQueueManager.Status.ERROR) {
+                TextView errTv = new TextView(this);
+                errTv.setText("Error: " + j.error);
+                errTv.setTextColor(Color.parseColor("#DC2626"));
+                errTv.setTextSize(12f);
+                errTv.setPadding(0, 0, 0, dp(6));
+                card.addView(errTv);
+            }
+
+            // Action buttons row
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.END);
+
+            if (j.status == JobQueueManager.Status.ERROR || j.status == JobQueueManager.Status.DONE) {
+                Button retry = new Button(this);
+                retry.setText(j.status == JobQueueManager.Status.ERROR ? "Retry (Random Seed)" : "Re-run (Random Seed)");
+                retry.setAllCaps(false);
+                retry.setTextSize(12f);
+                retry.setTextColor(Color.WHITE);
+                retry.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB")));
+                retry.setOnClickListener(v -> {
+                    queue.retryWithRandomSeed(j.id);
+                    Toast.makeText(this, "Enqueued new task with randomized seed", Toast.LENGTH_SHORT).show();
+                });
+                actions.addView(retry);
+            }
+            if (j.status != JobQueueManager.Status.RUNNING) {
+                Button del = new Button(this);
+                del.setText("Remove");
+                del.setAllCaps(false);
+                del.setTextSize(12f);
+                del.setTextColor(Color.parseColor("#374151"));
+                del.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E5E7EB")));
+                del.setOnClickListener(v -> queue.removeJob(j.id));
+                actions.addView(del);
+            }
+            if (actions.getChildCount() > 0) card.addView(actions);
+            queueList.addView(card);
+        }
+    }
+
+    private void showFullImage(JobQueueManager.Job j) {
+        ImageView iv = new ImageView(this);
+        iv.setAdjustViewBounds(true);
+        iv.setImageBitmap(BitmapFactory.decodeFile(j.outputPath));
+        new AlertDialog.Builder(this)
+                .setTitle(j.width + "×" + j.height + " · " + String.format(Locale.US, "%.1f s", j.elapsedMs / 1000.0))
+                .setView(iv)
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------ Helpers
+
+    private int[] resolveSize(Spinner sp, EditText cw, EditText ch) {
+        SizePreset p = PRESETS[sp.getSelectedItemPosition()];
+        if (!p.custom) return new int[]{p.w, p.h};
+        int w = snap32(parseIntOr(cw.getText().toString(), 512));
+        int h = snap32(parseIntOr(ch.getText().toString(), 512));
+        cw.setText(String.valueOf(w));
+        ch.setText(String.valueOf(h));
+        return new int[]{w, h};
+    }
+
+    private static int snap32(int v) {
+        v = Math.max(128, Math.min(2048, v));
+        return Math.max(128, ((v + 16) / 32) * 32);
+    }
+
+    private static int parseIntOr(String s, int def) {
+        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes >= (1L << 30)) return String.format(Locale.US, "%.2f GB", bytes / (double) (1L << 30));
+        if (bytes >= (1L << 20)) return String.format(Locale.US, "%.1f MB", bytes / (double) (1L << 20));
+        if (bytes >= 1024) return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        return bytes + " B";
     }
 }
