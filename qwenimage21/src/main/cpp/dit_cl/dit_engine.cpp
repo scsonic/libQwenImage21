@@ -202,9 +202,9 @@ bool Qi21Engine::load(const std::string& qi21_path, bool verbose) {
         unload();
         return false;
     }
-    if (memcmp(hdr_.magic, "QI21CL01", 8) != 0 ||
-        (hdr_.version != kFormatVersion && hdr_.version != kFormatVersionQ8)) {
-        fprintf(stderr, "[Qi21Engine] invalid .qi21 header (version=%u)\n", hdr_.version);
+    bool magic_ok = (memcmp(hdr_.magic, "ASFTQI21", 8) == 0 || memcmp(hdr_.magic, "QI21CL01", 8) == 0);
+    if (!magic_ok || (hdr_.version != kFormatVersion && hdr_.version != kFormatVersionQ8)) {
+        fprintf(stderr, "[Qi21Engine] invalid .asft header (version=%u)\n", hdr_.version);
         unload();
         return false;
     }

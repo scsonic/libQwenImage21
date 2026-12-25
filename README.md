@@ -6,10 +6,10 @@ on Android, with [MNN](https://github.com/alibaba/MNN) and the OpenCL GPU backen
 **[中文說明 ↓](#中文說明)**
 
 Android library (`qwenimage21`, AAR), demo app, adb CLI, and model conversion scripts.
-Converted models: **[evankuo/Qwen-Image-2.1-MNN](https://huggingface.co/evankuo/Qwen-Image-2.1-MNN)**.
+Converted models: **[evankuo/ASFT](https://huggingface.co/evankuo/ASFT)** (`.asft` streaming DiT Q4/Q8) & **[evankuo/Qwen-Image-2.1-MNN](https://huggingface.co/evankuo/Qwen-Image-2.1-MNN)** (Text Encoder & Tiny VAE).
 Prebuilt APK/AAR: **[Releases](https://github.com/scsonic/libQwenImage21/releases)**.
 
-> **Native OpenCL Layer-by-Layer Streaming + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps)** (`dit_dmd2_2step.qi21`, fixed **2 steps**, `sigmas=[1.0, 0.5]`, `true_cfg_scale=1.0`).
+> **Native OpenCL / Vulkan / NPU / CPU Layer-by-Layer Streaming + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps)** ([`qwen-image-2.1-dmd2-2step-q4.asft`](https://huggingface.co/evankuo/ASFT), fixed **2 steps**, `sigmas=[1.0, 0.5]`, `true_cfg_scale=1.0`).
 > Inspired by [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela), the DiT runs on a standalone bare-metal C++17 + OpenCL engine with **2-slot double-buffered layer streaming** (`pread` + `posix_fadvise(POSIX_FADV_DONTNEED)`), custom Adreno `mad()` 4×4 W4A16 GEMM, rank-32 FP16 LoRA `:branch`, and tiled **FlashAttention-2**.
 > - **DiT Peak RAM drops from ~5.5 GB → ~745 MiB** (7.4× lower, flat across all 32 layers) — scales cleanly from **256×256** all the way to **native 1080p Full HD (`1920×1088`, 8,160 tokens)** on-device with **zero OOM**!
 > - **Speed (Snapdragon 8 Gen 2 / Adreno 740):** **41.5 s** (256²) · **45.0 s** (320² App) · **105.4 s** (512²) · **121.1 s** (640×480) · **~96 s** (384² Edit) · **457 s** (720p) · **531 s** (1024²) · **25.6 min** (native 1080p).
@@ -55,7 +55,7 @@ Prebuilt APK/AAR: **[Releases](https://github.com/scsonic/libQwenImage21/release
 
 ### 2×2 Model Matrix Comparison (DiT Q4 / Q8 × Text Encoder 4B / 8B)
 
-All 8 renders below were generated on-device on **QCS8550 (Snapdragon 8 Gen 2 / Adreno 740)** using the native OpenCL Layer-by-Layer Streaming engine (2 steps, `seed=42`), comparing **4-bit Q4** (`dit_dmd2_2step.qi21`, 4.4 GB) vs **8-bit Q8** (`dit_dmd2_2step_q8.qi21`, 7.6 GB) and **Qwen3-VL-4B + 4B→8B Ridge Adapter** (`proj_4b_to_8b.bin`, 20 MB) vs native **Qwen3-VL-8B**:
+All 8 renders below were generated on-device on **QCS8550 (Snapdragon 8 Gen 2 / Adreno 740)** using the native OpenCL Layer-by-Layer Streaming engine (2 steps, `seed=42`), comparing **4-bit Q4** (`qwen-image-2.1-dmd2-2step-q4.asft`, 4.4 GB) vs **8-bit Q8** (`qwen-image-2.1-dmd2-2step-q8.asft`, 7.6 GB) and **Qwen3-VL-4B + 4B→8B Ridge Adapter** (`proj_4b_to_8b.bin`, 20 MB) vs native **Qwen3-VL-8B**:
 
 **1. Text-to-Image 2×2 (`512×512`, 2 steps):**
 
@@ -264,7 +264,7 @@ before non-research use.
 
 在 Android 手機上**完全離線**跑 Qwen-Image-2.1 文生圖與圖片編輯：MNN、OpenCL GPU。
 
-> **最新推薦：原生 OpenCL 逐層串流 + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps)**（`dit_dmd2_2step.qi21`，固定 **2 步**）。參考 [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) 的逐層串流概念，以裸機 C++17 + OpenCL 實作 2-slot 雙緩衝預取、手寫 Adreno `mad()` 4×4 W4A16 GEMM、rank-32 FP16 LoRA `:branch` 與 **FlashAttention-2**：
+> **最新推薦：原生 OpenCL / Vulkan / NPU / CPU 逐層串流 + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps)**（[`evankuo/ASFT`](https://huggingface.co/evankuo/ASFT) 統一 `.asft` 格式：`qwen-image-2.1-dmd2-2step-q4.asft` / `q8.asft`，固定 **2 步**）。參考 [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) 的逐層串流概念，以裸機 C++17 + OpenCL 實作 2-slot 雙緩衝預取、手寫 Adreno `mad()` 4×4 W4A16 GEMM、rank-32 FP16 LoRA `:branch` 與 **FlashAttention-2**：
 > - **DiT 峰值記憶體從 ~5.5 GB 降至 ~745 MiB**（降幅 **7.4×**，32 層全程平滑不隨模型大小增長），從 256×256 一路到 **原生 1080p Full HD（1920×1088，8,160 tokens）** 皆可在手機上 0 OOM 跑完！
 > - **Snapdragon 8 Gen 2（Adreno 740）實測**：256² **41.5 秒**、320² App **45.0 秒**、512² **105.4 秒**、640×480 **121.1 秒**、800×448 **142.6 秒**、960×544 **214.7 秒**、720p **457 秒**、1024² **531 秒**、1080p **25.6 分鐘**、384² 圖片編輯 **~96 秒**。
 

@@ -643,10 +643,14 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlo
         std::string img1 = toString(env, inputImage);
         std::string img2 = toString(env, inputImage2);
 
-        std::string q8Path = handle->modelDir + "/dit_dmd2_2step_q8.qi21";
-        std::string q4Path = handle->modelDir + "/dit_dmd2_2step.qi21";
-        std::string qi21Path = (handle->useDitQ8 && fileExists(q8Path)) ? q8Path
-                               : (fileExists(q4Path) ? q4Path : (fileExists(q8Path) ? q8Path : ""));
+        std::string q8Asft = handle->modelDir + "/qwen-image-2.1-dmd2-2step-q8.asft";
+        std::string q4Asft = handle->modelDir + "/qwen-image-2.1-dmd2-2step-q4.asft";
+        std::string q8Leg  = handle->modelDir + "/dit_dmd2_2step_q8.qi21";
+        std::string q4Leg  = handle->modelDir + "/dit_dmd2_2step.qi21";
+        std::string q8Path = fileExists(q8Asft) ? q8Asft : (fileExists(q8Leg) ? q8Leg : "");
+        std::string q4Path = fileExists(q4Asft) ? q4Asft : (fileExists(q4Leg) ? q4Leg : "");
+        std::string qi21Path = (handle->useDitQ8 && !q8Path.empty()) ? q8Path
+                               : (!q4Path.empty() ? q4Path : q8Path);
 
         if (!qi21Path.empty() && img2.empty()) {
             int mode = handle->backendMode;

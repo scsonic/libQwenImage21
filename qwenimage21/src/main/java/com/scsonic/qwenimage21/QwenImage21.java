@@ -37,10 +37,10 @@ public final class QwenImage21 implements AutoCloseable {
             "text_encoder/te_llm_config.json",
     };
 
-    /** Native OpenCL/Vulkan layer-by-layer streaming DMD2 2-step DiT (4-bit Q4, ~4.4 GB, ~750 MB peak RAM). */
-    public static final String[] DMD2_2STEP_DIT_FILES = {"dit_dmd2_2step.qi21"};
-    /** Native OpenCL/Vulkan layer-by-layer streaming DMD2 2-step DiT (8-bit Q8, ~7.6 GB, ~950 MB peak RAM). */
-    public static final String[] DMD2_2STEP_DIT_Q8_FILES = {"dit_dmd2_2step_q8.qi21"};
+    /** Native OpenCL/Vulkan/NPU/CPU layer-by-layer streaming DMD2 2-step DiT in ASFT format (4-bit Q4, ~4.4 GB, ~750 MB peak RAM). */
+    public static final String[] DMD2_2STEP_DIT_FILES = {"qwen-image-2.1-dmd2-2step-q4.asft"};
+    /** Native OpenCL/Vulkan/NPU/CPU layer-by-layer streaming DMD2 2-step DiT in ASFT format (8-bit Q8, ~7.6 GB, ~950 MB peak RAM). */
+    public static final String[] DMD2_2STEP_DIT_Q8_FILES = {"qwen-image-2.1-dmd2-2step-q8.asft"};
 
     /** The base model, int4 (GGUF Q4_K): 20–40 step schedule, {@link Options#turbo} = false,
      * {@link Options#dit2Bit} = false. ~4.5 GB. */
@@ -284,15 +284,17 @@ public final class QwenImage21 implements AutoCloseable {
     /** Loads the runtime; the heavy stages are loaded lazily during generation. */
     public QwenImage21(File modelDir, Options options) {
         Options o = options != null ? options : new Options();
-        boolean hasQi21 = new File(modelDir, "dit_dmd2_2step.qi21").isFile()
+        boolean hasAsft = new File(modelDir, "qwen-image-2.1-dmd2-2step-q4.asft").isFile()
+                || new File(modelDir, "qwen-image-2.1-dmd2-2step-q8.asft").isFile()
+                || new File(modelDir, "dit_dmd2_2step.qi21").isFile()
                 || new File(modelDir, "dit_dmd2_2step_q8.qi21").isFile();
         boolean hasTe4b = new File(modelDir, "text_encoder_4b/llm.mnn.weight").isFile();
         boolean hasTe8b = new File(modelDir, "text_encoder/llm.mnn.weight").isFile();
         String missing;
-        if (hasQi21 && (hasTe4b || hasTe8b)) {
+        if (hasAsft && (hasTe4b || hasTe8b)) {
             missing = missing(modelDir, o.tinyVae ? TINY_VAE_FILES : REAL_VAE_FILES);
         } else {
-            String[] reqDit = hasQi21 ? DMD2_2STEP_DIT_FILES : ditFiles(o.dit2Bit, o.turbo);
+            String[] reqDit = hasAsft ? DMD2_2STEP_DIT_FILES : ditFiles(o.dit2Bit, o.turbo);
             missing = missing(modelDir, concat(concat(SHARED_FILES, reqDit),
                     o.tinyVae ? TINY_VAE_FILES : REAL_VAE_FILES));
         }
@@ -352,7 +354,7 @@ public final class QwenImage21 implements AutoCloseable {
 
     /**
      * Multi-reference image editing (1 to 5 reference images) at explicit output size (multiples of 32).
-     * Uses the native OpenCL layer-streaming DMD2 2-step engine when {@code dit_dmd2_2step.qi21} is present.
+     * Uses the native layer-streaming DMD2 2-step engine when {@code qwen-image-2.1-dmd2-2step-q4.asft} (or Q8) is present.
      */
     public Bitmap editMulti(String prompt, java.util.List<File> refs, int width, int height, int seed,
                             File outputPng, ProgressListener listener) {
@@ -414,9 +416,11 @@ public final class QwenImage21 implements AutoCloseable {
         return missing(modelDir, concat(SHARED_FILES, DMD2_2STEP_DIT_FILES));
     }
 
-    /** Null if {@link #SHARED_FILES} + {@link #STANDARD_DIT_FILES} (or DMD2 2-step) all exist, else the missing ones. */
+    /** Null if {@link #SHARED_FILES} + {@link #STANDARD_DIT_FILES} (or DMD2 2-step ASFT) all exist, else the missing ones. */
     public static String missingStandardDitFiles(File modelDir) {
-        if (new File(modelDir, "dit_dmd2_2step.qi21").isFile()) {
+        if (new File(modelDir, "qwen-image-2.1-dmd2-2step-q4.asft").isFile()
+                || new File(modelDir, "qwen-image-2.1-dmd2-2step-q8.asft").isFile()
+                || new File(modelDir, "dit_dmd2_2step.qi21").isFile()) {
             return missingDmd2DitFiles(modelDir);
         }
         return missing(modelDir, concat(SHARED_FILES, STANDARD_DIT_FILES));

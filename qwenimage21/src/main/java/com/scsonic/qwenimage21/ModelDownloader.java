@@ -23,6 +23,7 @@ import java.security.NoSuchAlgorithmException;
  */
 public final class ModelDownloader {
     public static final String DEFAULT_REPO = "evankuo/Qwen-Image-2.1-MNN";
+    public static final String ASFT_REPO = "evankuo/ASFT";
 
     public interface Listener {
         /** @param file current file, @param done bytes of all files so far, @param total bytes of all files */
@@ -98,20 +99,34 @@ public final class ModelDownloader {
 
     /** Downloads an explicit list of relative model paths with resume and ETag verification. */
     public void downloadFiles(File modelDir, String[] files, Listener listener) throws IOException {
+        downloadMappedFiles(modelDir, files, files, listener);
+    }
+
+    /**
+     * Downloads remote paths from this repo into explicit local relative paths inside {@code modelDir},
+     * with Range resume and ETag verification.
+     */
+    public void downloadMappedFiles(File modelDir, String[] remotePaths, String[] localPaths, Listener listener)
+            throws IOException {
+        if (remotePaths.length != localPaths.length) {
+            throw new IllegalArgumentException("remotePaths and localPaths length mismatch");
+        }
         cancelled = false;
-        Remote[] remotes = new Remote[files.length];
+        Remote[] remotes = new Remote[remotePaths.length];
         long total = 0;
-        for (int i = 0; i < files.length; i++) {
-            remotes[i] = remote(files[i]);
+        for (int i = 0; i < remotePaths.length; i++) {
+            remotes[i] = remote(remotePaths[i]);
             total += remotes[i].size;
         }
         long done = 0;
-        for (int i = 0; i < files.length; i++) {
+        for (int i = 0; i < remotePaths.length; i++) {
             Remote r = remotes[i];
-            File dst = new File(modelDir, files[i]);
+            String remoteFile = remotePaths[i];
+            String localFile = localPaths[i];
+            File dst = new File(modelDir, localFile);
             File etagFile = new File(dst.getPath() + ".etag");
             if (dst.isFile() && dst.length() == r.size) {
-                if (listener != null) listener.onProgress("verifying " + files[i], done, total);
+                if (listener != null) listener.onProgress("verifying " + localFile, done, total);
                 if (r.etag.equals(readEtag(etagFile)) || matches(dst, r.etag)) {
                     writeEtag(etagFile, r.etag);
                     done += r.size;
@@ -126,10 +141,10 @@ public final class ModelDownloader {
                 part.delete();
                 have = 0;
             }
-            HttpURLConnection c = open(files[i]);
+            HttpURLConnection c = open(remoteFile);
             if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
             int code = c.getResponseCode();
-            if (code != 200 && code != 206) throw new IOException("HTTP " + code + " for " + files[i]);
+            if (code != 200 && code != 206) throw new IOException("HTTP " + code + " for " + remoteFile);
             boolean append = code == 206;
             if (!append) have = 0;
             long base = done + have;
@@ -144,24 +159,24 @@ public final class ModelDownloader {
                     got += n;
                     if (listener != null && got - lastReport > (8 << 20)) {
                         lastReport = got;
-                        listener.onProgress(files[i], base + got - have, total);
+                        listener.onProgress(localFile, base + got - have, total);
                     }
                 }
             } finally {
                 c.disconnect();
             }
-            if (part.length() != r.size) throw new IOException("incomplete download: " + files[i]);
-            if (listener != null) listener.onProgress("verifying " + files[i], done, total);
+            if (part.length() != r.size) throw new IOException("incomplete download: " + localFile);
+            if (listener != null) listener.onProgress("verifying " + localFile, done, total);
             if (!matches(part, r.etag)) {
                 // A stale .part resumed from an older revision; the next attempt starts over.
                 part.delete();
-                throw new IOException("checksum mismatch: " + files[i] + " (tap Download again)");
+                throw new IOException("checksum mismatch: " + localFile + " (tap Download again)");
             }
             dst.delete();
             if (!part.renameTo(dst)) throw new IOException("cannot rename " + part);
             writeEtag(etagFile, r.etag);
             done += r.size;
-            if (listener != null) listener.onProgress(files[i], done, total);
+            if (listener != null) listener.onProgress(localFile, done, total);
         }
     }
 

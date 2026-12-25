@@ -90,7 +90,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="2dp"
-                        android:text="Runs Qwen-Image-2.1 distilled with DMD2 (Distribution Matching Distillation) in just 2 denoising steps using a native C++17 OpenCL / Vulkan layer-by-layer streaming engine (~745 MiB DiT peak RAM, shared .qi21 format for both OpenCL &amp; Vulkan)."
+                        android:text="Runs Qwen-Image-2.1 distilled with DMD2 (Distribution Matching Distillation) in just 2 denoising steps using a native C++17 OpenCL / Vulkan / NPU / CPU layer-by-layer streaming engine (~745 MiB DiT peak RAM, unified .asft format across all backends)."
                         android:textColor="#4B5563"
                         android:textSize="13sp" />
 
@@ -311,7 +311,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="2. DiT DMD2 2-Step (.qi21 · OpenCL &amp; Vulkan · Choose One)"
+                        android:text="2. DiT DMD2 2-Step (.asft · Unified OpenCL / Vulkan / NPU / CPU · Choose One)"
                         android:textColor="#1F2937"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -327,7 +327,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:checked="true"
-                            android:text="4-bit Q4 (dit_dmd2_2step.qi21 · 4.4 GB)"
+                            android:text="4-bit Q4 (qwen-image-2.1-dmd2-2step-q4.asft · 4.4 GB)"
                             android:textColor="#111827"
                             android:textSize="12sp" />
 
@@ -335,7 +335,7 @@
                             android:id="@+id/rb_dit_q8"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="8-bit Q8 (dit_dmd2_2step_q8.qi21 · 7.6 GB)"
+                            android:text="8-bit Q8 (qwen-image-2.1-dmd2-2step-q8.asft · 7.6 GB)"
                             android:textColor="#111827"
                             android:textSize="12sp" />
                     </RadioGroup>

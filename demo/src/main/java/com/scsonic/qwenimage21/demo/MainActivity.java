@@ -78,11 +78,17 @@ public final class MainActivity extends Activity {
 
     private static final class ModelSpec {
         final String path;
+        final String repo;
+        final String remotePath;
         final String label;
         final long expectedBytes;
         final boolean forEditOnly;
         ModelSpec(String path, String label, long expectedBytes, boolean forEditOnly) {
-            this.path = path; this.label = label; this.expectedBytes = expectedBytes; this.forEditOnly = forEditOnly;
+            this(path, ModelDownloader.DEFAULT_REPO, path, label, expectedBytes, forEditOnly);
+        }
+        ModelSpec(String path, String repo, String remotePath, String label, long expectedBytes, boolean forEditOnly) {
+            this.path = path; this.repo = repo; this.remotePath = remotePath;
+            this.label = label; this.expectedBytes = expectedBytes; this.forEditOnly = forEditOnly;
         }
     }
 
@@ -92,11 +98,15 @@ public final class MainActivity extends Activity {
     };
 
     private static final ModelSpec[] SPECS_DIT_Q4 = {
-        new ModelSpec("dit_dmd2_2step.qi21", "DiT DMD2 2-Step · 4-bit Q4 (.qi21)", 4_700_917_760L, false),
+        new ModelSpec("qwen-image-2.1-dmd2-2step-q4.asft", ModelDownloader.ASFT_REPO,
+                "qwen-image-2.1/qwen-image-2.1-dmd2-2step-q4.asft",
+                "DiT DMD2 2-Step · 4-bit Q4 (.asft)", 4_700_917_760L, false),
     };
 
     private static final ModelSpec[] SPECS_DIT_Q8 = {
-        new ModelSpec("dit_dmd2_2step_q8.qi21", "DiT DMD2 2-Step · 8-bit Q8 (.qi21)", 8_190_578_688L, false),
+        new ModelSpec("qwen-image-2.1-dmd2-2step-q8.asft", ModelDownloader.ASFT_REPO,
+                "qwen-image-2.1/qwen-image-2.1-dmd2-2step-q8.asft",
+                "DiT DMD2 2-Step · 8-bit Q8 (.asft)", 8_190_578_688L, false),
     };
 
     private static final ModelSpec[] SPECS_TE_8B = {
@@ -496,11 +506,11 @@ public final class MainActivity extends Activity {
     }
 
     private void startModelDownload() {
-        List<String> missing = new ArrayList<>();
+        List<ModelSpec> missingSpecs = new ArrayList<>();
         for (ModelSpec s : activeModelSpecs()) {
-            if (!new File(modelDir, s.path).isFile()) missing.add(s.path);
+            if (!new File(modelDir, s.path).isFile()) missingSpecs.add(s);
         }
-        if (missing.isEmpty()) {
+        if (missingSpecs.isEmpty()) {
             Toast.makeText(this, "All model files are already present!", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -511,18 +521,37 @@ public final class MainActivity extends Activity {
         dlFileLabel.setText("Connecting to Hugging Face...");
         btnDownloadModels.setText("Cancel Download");
 
-        downloader = new ModelDownloader();
         new Thread(() -> {
             String err = null;
             try {
-                downloader.downloadFiles(modelDir, missing.toArray(new String[0]), (file, done, total) -> {
-                    int pct = total > 0 ? (int) Math.min(100, (done * 100L) / total) : 0;
-                    runOnUiThread(() -> {
-                        dlProgressBar.setProgress(pct);
-                        dlPercentLabel.setText(pct + "%");
-                        dlFileLabel.setText(file + " (" + formatSize(done) + " / " + formatSize(total) + ")");
+                // Group missing specs by Hugging Face repository (evankuo/ASFT vs evankuo/Qwen-Image-2.1-MNN)
+                java.util.LinkedHashMap<String, List<ModelSpec>> byRepo = new java.util.LinkedHashMap<>();
+                for (ModelSpec s : missingSpecs) {
+                    List<ModelSpec> grp = byRepo.get(s.repo);
+                    if (grp == null) {
+                        grp = new ArrayList<>();
+                        byRepo.put(s.repo, grp);
+                    }
+                    grp.add(s);
+                }
+                for (java.util.Map.Entry<String, List<ModelSpec>> entry : byRepo.entrySet()) {
+                    List<ModelSpec> grp = entry.getValue();
+                    String[] remotes = new String[grp.size()];
+                    String[] locals = new String[grp.size()];
+                    for (int i = 0; i < grp.size(); i++) {
+                        remotes[i] = grp.get(i).remotePath;
+                        locals[i] = grp.get(i).path;
+                    }
+                    downloader = new ModelDownloader(entry.getKey(), "main");
+                    downloader.downloadMappedFiles(modelDir, remotes, locals, (file, done, total) -> {
+                        int pct = total > 0 ? (int) Math.min(100, (done * 100L) / total) : 0;
+                        runOnUiThread(() -> {
+                            dlProgressBar.setProgress(pct);
+                            dlPercentLabel.setText(pct + "%");
+                            dlFileLabel.setText(file + " (" + formatSize(done) + " / " + formatSize(total) + ")");
+                        });
                     });
-                });
+                }
             } catch (Exception e) {
                 err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }
@@ -534,7 +563,7 @@ public final class MainActivity extends Activity {
                 if (finalErr != null) {
                     new AlertDialog.Builder(this)
                             .setTitle("Download Note")
-                            .setMessage(finalErr + "\n\nFor dit_dmd2_2step.qi21, you can also push it via adb into:\n"
+                            .setMessage(finalErr + "\n\nYou can also push .asft files via adb into:\n"
                                     + modelDir.getAbsolutePath())
                             .setPositiveButton("OK", null)
                             .show();

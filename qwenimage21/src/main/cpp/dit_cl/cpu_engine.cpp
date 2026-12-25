@@ -322,8 +322,8 @@ bool CpuQi21Engine::load(const std::string& qi21_path, bool verbose) {
     fd_ = open(qi21_path.c_str(), O_RDONLY);
     if (fd_ < 0) return false;
     if (!preadExact(fd_, &hdr_, sizeof(hdr_), 0)) { unload(); return false; }
-    if (memcmp(hdr_.magic, "QI21CL01", 8) != 0 ||
-        (hdr_.version != kFormatVersion && hdr_.version != kFormatVersionQ8)) {
+    bool magic_ok = (memcmp(hdr_.magic, "ASFTQI21", 8) == 0 || memcmp(hdr_.magic, "QI21CL01", 8) == 0);
+    if (!magic_ok || (hdr_.version != kFormatVersion && hdr_.version != kFormatVersionQ8)) {
         unload();
         return false;
     }
