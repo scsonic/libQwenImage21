@@ -139,34 +139,68 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Settings · Compute Backend"
+                        android:text="Settings · Compute Backend (W4A16)"
                         android:textColor="#111827"
                         android:textSize="16sp"
                         android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/env_detect_info"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="#F3F4F6"
+                        android:fontFamily="monospace"
+                        android:padding="8dp"
+                        android:text="Detecting SoC &amp; NPU / OpenCL / Vulkan..."
+                        android:textColor="#374151"
+                        android:textSize="11sp" />
 
                     <RadioGroup
                         android:id="@+id/rg_backend"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
+                        android:orientation="vertical">
+
+                        <RadioButton
+                            android:id="@+id/rb_auto"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="Auto (Detect Qualcomm NPU / OpenCL / Vulkan)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
 
                         <RadioButton
                             android:id="@+id/rb_opencl"
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:checked="true"
-                            android:text="OpenCL (Fastest Adreno)"
+                            android:text="OpenCL W4A16 (Fastest Adreno GPU)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rb_npu"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Qualcomm NPU W4A16 (QNN Hexagon HTP)"
                             android:textColor="#111827"
                             android:textSize="12sp" />
 
                         <RadioButton
                             android:id="@+id/rb_vulkan"
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="Vulkan (Universal)"
+                            android:text="Vulkan W4A16 (Universal GPU: MTK / Pixel / Adreno)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rb_cpu"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="CPU W4A16 (ARM64 Multi-Thread Fallback)"
                             android:textColor="#111827"
                             android:textSize="12sp" />
                     </RadioGroup>
@@ -177,7 +211,7 @@
                         android:layout_height="40dp"
                         android:layout_marginTop="8dp"
                         android:backgroundTint="#7C3AED"
-                        android:text="Run GEMM Micro-Benchmark (OpenCL vs Vulkan)"
+                        android:text="Run GEMM Benchmark (CPU / OpenCL / NPU / Vulkan)"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
                         android:textSize="12sp" />
@@ -190,7 +224,7 @@
                         android:background="#111827"
                         android:fontFamily="monospace"
                         android:padding="10dp"
-                        android:text="Tap above to compare OpenCL vs Vulkan W4A16 GEMM speed on this device."
+                        android:text="Tap above to compare CPU / OpenCL / NPU / Vulkan W4A16 GEMM speed on this device."
                         android:textColor="#34D399"
                         android:textSize="11sp" />
                 </LinearLayout>

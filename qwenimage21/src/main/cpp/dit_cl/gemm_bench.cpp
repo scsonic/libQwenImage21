@@ -2,6 +2,8 @@
 #include "cl_loader.h"
 #include "vk_loader.h"
 #include "vk_shaders_spv.h"
+#include "cpu_engine.h"
+#include "qnn_htp.h"
 
 #include <chrono>
 #include <cmath>
@@ -76,8 +78,7 @@ __kernel void gemm_q4_w4a16(
 )CLC";
 
 static inline uint16_t f32_to_f16(float f) {
-    uint32_t x;
-    memcpy(&x, &f, 4);
+    uint32_t x; memcpy(&x, &f, 4);
     uint32_t sign = (x >> 16) & 0x8000u;
     int exp = (int)((x >> 23) & 0xFFu) - 127 + 15;
     uint32_t mant = (x >> 13) & 0x3FFu;
@@ -97,35 +98,36 @@ static inline float f16_to_f32(uint16_t h) {
             while ((mant & 0x400u) == 0) { mant <<= 1; --exp; }
             mant &= 0x3FFu;
             out = sign | (exp << 23) | (mant << 13);
-        } else {
-            out = sign;
-        }
-    } else if (exp == 31) {
-        out = sign | 0x7F800000u | (mant << 13);
-    } else {
-        out = sign | ((exp + 112u) << 23) | (mant << 13);
-    }
-    float f;
-    memcpy(&f, &out, 4);
-    return f;
+        } else out = sign;
+    } else if (exp == 31) out = sign | 0x7F800000u | (mant << 13);
+    else out = sign | ((exp + 112u) << 23) | (mant << 13);
+    float f; memcpy(&f, &out, 4); return f;
 }
 
 static double now_ms() {
-    using clk = std::chrono::steady_clock;
-    return std::chrono::duration<double, std::milli>(clk::now().time_since_epoch()).count();
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-GemmBenchResult runGemmMicroBenchmark() {
+static double cosineSim(const std::vector<uint16_t>& a, const std::vector<uint16_t>& b) {
+    if (a.empty() || a.size() != b.size()) return 0.0;
+    double dot = 0, na = 0, nb = 0;
+    for (size_t i = 0; i < a.size(); i += 16) {
+        double fa = f16_to_f32(a[i]), fb = f16_to_f32(b[i]);
+        dot += fa * fb; na += fa * fa; nb += fb * fb;
+    }
+    return (na > 0 && nb > 0) ? dot / (std::sqrt(na) * std::sqrt(nb)) : 0.0;
+}
+
+GemmBenchResult runGemmMicroBenchmark(const std::string& qnnLibDir) {
     GemmBenchResult res;
-    constexpr int M = 1024;
-    constexpr int N = 12288;
+    constexpr int M = 256;
+    constexpr int N = 4096;
     constexpr int K = 4096;
     constexpr int K_BLOCKS = K / 32;  // 128
-    constexpr double flops = 2.0 * (double)M * (double)N * (double)K;  // 103.079 GFLOPs
+    constexpr double flops = 2.0 * (double)M * (double)N * (double)K;  // 8.590 GFLOPs
     constexpr int kWarmup = 2;
     constexpr int kIters = 5;
 
-    // Deterministic synthetic Q4 weights & FP16 input
     std::vector<uint16_t> hX((size_t)M * K);
     for (size_t i = 0; i < hX.size(); ++i) {
         float v = ((int)((i * 2654435761u) & 255u) - 128) * 0.004f;
@@ -141,9 +143,20 @@ GemmBenchResult runGemmMicroBenchmark() {
         hWsm[2 * i + 1] = f32_to_f16(0.1125f);
     }
 
-    std::vector<uint16_t> yCl, yVk;
+    std::vector<uint16_t> yCpu, yCl, yVk, yNpu;
 
-    // -------------------- 1. OpenCL Benchmark --------------------
+    // 1. CPU W4A16 (4 threads)
+    {
+        yCpu.resize((size_t)M * N);
+        double t0 = now_ms();
+        CpuQi21Engine::gemmQ4W4A16Cpu(hX.data(), hWq.data(), hWsm.data(), yCpu.data(), M, N, K, 4);
+        double dt = now_ms() - t0;
+        res.cpu_ok = true;
+        res.cpu_ms = dt;
+        res.cpu_gflops = flops / (dt * 1e6);
+    }
+
+    // 2. OpenCL W4A16
     {
         ClEnv cl;
         if (cl.init(false)) {
@@ -155,14 +168,10 @@ GemmBenchResult runGemmMicroBenchmark() {
             err = cl.api.clBuildProgram(prog, 1, &cl.device, "-cl-mad-enable -cl-fast-relaxed-math", nullptr, nullptr);
             if (err == CL_SUCCESS) {
                 cl_kernel ker = cl.api.clCreateKernel(prog, "gemm_q4_w4a16", &err);
-                cl_mem bX = cl.api.clCreateBuffer(cl.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                                                  hX.size() * 2, hX.data(), &err);
-                cl_mem bWq = cl.api.clCreateBuffer(cl.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                                                   hWq.size(), hWq.data(), &err);
-                cl_mem bWsm = cl.api.clCreateBuffer(cl.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                                                    hWsm.size() * 2, hWsm.data(), &err);
-                cl_mem bY = cl.api.clCreateBuffer(cl.context, CL_MEM_WRITE_ONLY,
-                                                  (size_t)M * N * 2, nullptr, &err);
+                cl_mem bX = cl.api.clCreateBuffer(cl.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, hX.size() * 2, hX.data(), &err);
+                cl_mem bWq = cl.api.clCreateBuffer(cl.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, hWq.size(), hWq.data(), &err);
+                cl_mem bWsm = cl.api.clCreateBuffer(cl.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, hWsm.size() * 2, hWsm.data(), &err);
+                cl_mem bY = cl.api.clCreateBuffer(cl.context, CL_MEM_WRITE_ONLY, (size_t)M * N * 2, nullptr, &err);
                 if (ker && bX && bWq && bWsm && bY) {
                     cl_uint q_off = 0, sm_off = 0;
                     cl.api.clSetKernelArg(ker, 0, sizeof(cl_mem), &bX);
@@ -176,23 +185,17 @@ GemmBenchResult runGemmMicroBenchmark() {
                     cl.api.clSetKernelArg(ker, 8, sizeof(int), &K);
                     size_t gsz[2] = {(size_t)(N / 4), (size_t)(M / 4)};
                     size_t lsz[2] = {16, 4};
-
-                    for (int i = 0; i < kWarmup; ++i) {
+                    for (int i = 0; i < kWarmup; ++i)
                         cl.api.clEnqueueNDRangeKernel(cl.queue, ker, 2, nullptr, gsz, lsz, 0, nullptr, nullptr);
-                    }
                     cl.api.clFinish(cl.queue);
-
                     double t0 = now_ms();
-                    for (int i = 0; i < kIters; ++i) {
+                    for (int i = 0; i < kIters; ++i)
                         cl.api.clEnqueueNDRangeKernel(cl.queue, ker, 2, nullptr, gsz, lsz, 0, nullptr, nullptr);
-                    }
                     cl.api.clFinish(cl.queue);
                     double dt = (now_ms() - t0) / kIters;
-
                     res.opencl_ok = true;
                     res.opencl_ms = dt;
                     res.opencl_gflops = flops / (dt * 1e6);
-
                     yCl.resize((size_t)M * N);
                     cl.api.clEnqueueReadBuffer(cl.queue, bY, CL_TRUE, 0, yCl.size() * 2, yCl.data(), 0, nullptr, nullptr);
                 }
@@ -207,7 +210,7 @@ GemmBenchResult runGemmMicroBenchmark() {
         }
     }
 
-    // -------------------- 2. Vulkan Compute Benchmark --------------------
+    // 3. Vulkan W4A16
     {
         VkEnv vk;
         if (vk.init(false)) {
@@ -227,14 +230,11 @@ GemmBenchResult runGemmMicroBenchmark() {
                 vk.uploadBuffer(bX, hX.data(), hX.size() * 2) &&
                 vk.uploadBuffer(bWq, hWq.data(), hWq.size()) &&
                 vk.uploadBuffer(bWsm, hWsm.data(), hWsm.size() * 2)) {
-
                 VkBuffer bufs[4] = {bX.buffer, bWq.buffer, bWsm.buffer, bY.buffer};
                 VkDeviceSize szs[4] = {bX.size, bWq.size, bWsm.size, bY.size};
                 VkDescriptorSet ds = vk.bindBuffers(pipe, bufs, szs);
-
                 uint32_t gx = (uint32_t)((N / 4 + 15) / 16);
                 uint32_t gy = (uint32_t)((M / 4 + 3) / 4);
-
                 for (int i = 0; i < kWarmup; ++i) {
                     vk.beginCmd();
                     vk.api.vkCmdBindPipeline(vk.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
@@ -243,7 +243,6 @@ GemmBenchResult runGemmMicroBenchmark() {
                     vk.api.vkCmdDispatch(vk.cmd, gx, gy, 1);
                     vk.submitAndWait();
                 }
-
                 double t0 = now_ms();
                 vk.beginCmd();
                 vk.api.vkCmdBindPipeline(vk.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
@@ -255,62 +254,53 @@ GemmBenchResult runGemmMicroBenchmark() {
                 }
                 vk.submitAndWait();
                 double dt = (now_ms() - t0) / kIters;
-
                 res.vulkan_ok = true;
                 res.vulkan_ms = dt;
                 res.vulkan_gflops = flops / (dt * 1e6);
-
                 yVk.resize((size_t)M * N);
                 vk.downloadBuffer(bY, yVk.data(), yVk.size() * 2);
             }
-            vk.destroyBuffer(bY);
-            vk.destroyBuffer(bWsm);
-            vk.destroyBuffer(bWq);
-            vk.destroyBuffer(bX);
+            vk.destroyBuffer(bY); vk.destroyBuffer(bWsm); vk.destroyBuffer(bWq); vk.destroyBuffer(bX);
             vk.destroyPipe(pipe);
             vk.destroy();
         }
     }
 
-    // Cosine similarity check (subsample every 64th element for speed)
-    if (res.opencl_ok && res.vulkan_ok && yCl.size() == yVk.size()) {
-        double dot = 0, na = 0, nb = 0;
-        for (size_t i = 0; i < yCl.size(); i += 64) {
-            double a = f16_to_f32(yCl[i]);
-            double b = f16_to_f32(yVk[i]);
-            dot += a * b;
-            na += a * a;
-            nb += b * b;
+    // 4. Qualcomm NPU (QNN HTP W4A16) — skipped automatically on non-Qualcomm SoCs
+    {
+        auto env = detectDeviceEnvironment(qnnLibDir);
+        if (env.is_qualcomm || env.has_cdsp_dev) {
+            res.npu_ok = benchmarkGemmQnnHtpW4A16(qnnLibDir, hX, hWq, hWsm, M, N, K,
+                                                  kWarmup, kIters, res.npu_ms, res.npu_gflops, yNpu, res.npu_info);
+        } else {
+            res.npu_ok = false;
+            res.npu_info = "Non-Qualcomm SoC (skipped)";
         }
-        res.cosine_sim = (na > 0 && nb > 0) ? dot / (std::sqrt(na) * std::sqrt(nb)) : 0.0;
     }
 
+    const auto& ref = !yCl.empty() ? yCl : yCpu;
+    if (res.cpu_ok) res.cos_cpu = cosineSim(ref, yCpu);
+    if (res.vulkan_ok) res.cos_vk = cosineSim(ref, yVk);
+    if (res.npu_ok) res.cos_npu = cosineSim(ref, yNpu);
+
     std::ostringstream ss;
-    ss << "GEMM W4A16 (1024 x 12288 x 4096)\n";
+    char buf[256];
+    ss << "GEMM W4A16 (256 x 4096 x 4096 · 8.59 GFLOPs)\n";
+    snprintf(buf, sizeof(buf), "CPU    : %7.2f ms (%6.1f GFLOPS) cos=%.5f\n", res.cpu_ms, res.cpu_gflops, res.cos_cpu);
+    ss << buf;
     if (res.opencl_ok) {
-        char buf[256];
-        snprintf(buf, sizeof(buf), "OpenCL : %.2f ms  (%.1f GFLOPS)  [%s]\n",
-                 res.opencl_ms, res.opencl_gflops, res.opencl_device.c_str());
+        snprintf(buf, sizeof(buf), "OpenCL : %7.2f ms (%6.1f GFLOPS) [%s]\n", res.opencl_ms, res.opencl_gflops, res.opencl_device.c_str());
         ss << buf;
-    } else {
-        ss << "OpenCL : unavailable\n";
-    }
+    } else ss << "OpenCL : unavailable\n";
     if (res.vulkan_ok) {
-        char buf[256];
-        snprintf(buf, sizeof(buf), "Vulkan : %.2f ms  (%.1f GFLOPS)  [%s]\n",
-                 res.vulkan_ms, res.vulkan_gflops, res.vulkan_device.c_str());
+        snprintf(buf, sizeof(buf), "Vulkan : %7.2f ms (%6.1f GFLOPS) cos=%.5f\n", res.vulkan_ms, res.vulkan_gflops, res.cos_vk);
+        ss << buf;
+    } else ss << "Vulkan : unavailable\n";
+    if (res.npu_ok) {
+        snprintf(buf, sizeof(buf), "NPU    : %7.2f ms (%6.1f GFLOPS) cos=%.5f [%s]", res.npu_ms, res.npu_gflops, res.cos_npu, res.npu_info.c_str());
         ss << buf;
     } else {
-        ss << "Vulkan : unavailable\n";
-    }
-    if (res.opencl_ok && res.vulkan_ok) {
-        double ratio = res.vulkan_ms / res.opencl_ms;
-        char buf[256];
-        snprintf(buf, sizeof(buf), "Ratio  : OpenCL is %.2fx %s than Vulkan (cos=%.6f)",
-                 ratio >= 1.0 ? ratio : 1.0 / ratio,
-                 ratio >= 1.0 ? "faster" : "slower",
-                 res.cosine_sim);
-        ss << buf;
+        ss << "NPU    : " << res.npu_info;
     }
     res.summary = ss.str();
     return res;

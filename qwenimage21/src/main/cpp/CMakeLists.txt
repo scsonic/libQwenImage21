@@ -13,10 +13,13 @@ add_library(qwenimage21_jni SHARED
     dit_cl/dit_engine.cpp
     dit_cl/vk_loader.cpp
     dit_cl/vk_engine.cpp
+    dit_cl/cpu_engine.cpp
+    dit_cl/qnn_htp.cpp
     dit_cl/gemm_bench.cpp)
 
 target_include_directories(qwenimage21_jni PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/include
+    ${CMAKE_CURRENT_LIST_DIR}/include/QNN
     ${CMAKE_CURRENT_LIST_DIR}/dit_cl)
 
 target_compile_options(qwenimage21_jni PRIVATE -O3 -std=c++17 -fexceptions)

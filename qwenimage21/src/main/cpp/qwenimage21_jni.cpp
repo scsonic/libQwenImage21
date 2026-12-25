@@ -19,6 +19,8 @@
 #include "diffusion/qwen_image21_diffusion.hpp"
 #include "dit_cl/dit_engine.h"
 #include "dit_cl/vk_engine.h"
+#include "dit_cl/cpu_engine.h"
+#include "dit_cl/qnn_htp.h"
 #include "dit_cl/gemm_bench.h"
 
 using namespace MNN::DIFFUSION;
@@ -31,7 +33,7 @@ namespace {
 struct Handle {
     std::string modelDir;
     bool useGpu = true;
-    bool useVulkan = false;
+    int backendMode = 0;  // 0=AUTO, 1=CPU, 2=OPENCL, 3=VULKAN, 4=QNN_NPU
     bool useDitQ8 = false;
     bool useTextEncoder4B = false;
     std::unique_ptr<Diffusion> model;
@@ -201,12 +203,11 @@ bool runStreamingDmd2T2IImpl(Handle* handle, const std::string& qi21Path, const 
     }
     if (cb) cb(15);
 
-    // 2. Run native OpenCL or Vulkan Layer-by-Layer Streaming DiT (DMD2 2-step, Q4 or Q8)
+    // 2. Run native Streaming DiT (DMD2 2-step, Q4 or Q8)
     DitEngineT dit;
     if (!dit.load(qi21Path, false)) {
         handle->errorCode = QwenImage21Diffusion::kModelError;
-        handle->error = std::string("Failed to load ") + (handle->useVulkan ? "Vulkan" : "OpenCL") +
-                        " streaming DiT: " + qi21Path;
+        handle->error = "Failed to load streaming DiT: " + qi21Path;
         return false;
     }
 
@@ -229,8 +230,8 @@ bool runStreamingDmd2T2IImpl(Handle* handle, const std::string& qi21Path, const 
         handle->error = "Streaming DiT prefix pass failed";
         return false;
     }
-    LOGI("Streaming DMD2 (%s, v%u) prefix P=%d: %.1f ms (peak RSS %.0f MiB)",
-         handle->useVulkan ? "Vulkan" : "OpenCL", dit.header().version, L, tmPre.total_ms, tmPre.peak_rss_mb);
+    LOGI("Streaming DMD2 (backend=%d, v%u) prefix P=%d: %.1f ms (peak RSS %.0f MiB)",
+         handle->backendMode, dit.header().version, L, tmPre.total_ms, tmPre.peak_rss_mb);
     if (cb) cb(25);
 
     std::vector<float> noise((size_t)N * 64);
@@ -242,7 +243,7 @@ bool runStreamingDmd2T2IImpl(Handle* handle, const std::string& qi21Path, const 
         cosTab.data() + (size_t)L * 64, sinTab.data() + (size_t)L * 64,
         pk, pv, L, latents,
         [&](int stepIdx, double ms) {
-            LOGI("Streaming DMD2 (%s) step %d/2: %.1f ms", handle->useVulkan ? "Vulkan" : "OpenCL", stepIdx + 1, ms);
+            LOGI("Streaming DMD2 (backend=%d) step %d/2: %.1f ms", handle->backendMode, stepIdx + 1, ms);
             if (cb) cb(stepIdx == 0 ? 60 : 90);
         });
     dit.unload();
@@ -541,7 +542,7 @@ bool runStreamingDmd2EditImpl(Handle* handle, const std::string& qi21Path, const
         cosTab.data() + (size_t)P * 64, sinTab.data() + (size_t)P * 64,
         pk, pv, P, latents,
         [&](int stepIdx, double ms) {
-            LOGI("Streaming DMD2 Edit (%s) step %d/2: %.1f ms", handle->useVulkan ? "Vulkan" : "OpenCL", stepIdx + 1, ms);
+            LOGI("Streaming DMD2 Edit (backend=%d) step %d/2: %.1f ms", handle->backendMode, stepIdx + 1, ms);
             if (cb) cb(stepIdx == 0 ? 62 : 92);
         });
     dit.unload();
@@ -598,19 +599,25 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeCreate(JNIEnv* env, jclass, jstri
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_scsonic_qwenimage21_QwenImage21_nativeSetStreamingConfig(JNIEnv*, jclass, jlong ptr,
-                                                                  jboolean useVulkan, jboolean useDitQ8,
+                                                                  jint backendMode, jboolean useDitQ8,
                                                                   jboolean useTextEncoder4B) {
     auto handle = reinterpret_cast<Handle*>(ptr);
     if (!handle) return;
     std::lock_guard<std::mutex> lock(handle->mutex);
-    handle->useVulkan = (useVulkan == JNI_TRUE);
+    handle->backendMode = (int)backendMode;
     handle->useDitQ8 = (useDitQ8 == JNI_TRUE);
     handle->useTextEncoder4B = (useTextEncoder4B == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_scsonic_qwenimage21_QwenImage21_nativeBenchmarkGemm(JNIEnv* env, jclass) {
-    auto r = qi21::runGemmMicroBenchmark();
+Java_com_scsonic_qwenimage21_QwenImage21_nativeDetectEnvironment(JNIEnv* env, jclass, jstring qnnLibDir) {
+    auto info = qi21::detectDeviceEnvironment(toString(env, qnnLibDir));
+    return env->NewStringUTF(info.summary.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_scsonic_qwenimage21_QwenImage21_nativeBenchmarkGemm(JNIEnv* env, jclass, jstring qnnLibDir) {
+    auto r = qi21::runGemmMicroBenchmark(toString(env, qnnLibDir));
     return env->NewStringUTF(r.summary.c_str());
 }
 
@@ -641,19 +648,25 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlo
         std::string qi21Path = (handle->useDitQ8 && fileExists(q8Path)) ? q8Path
                                : (fileExists(q4Path) ? q4Path : (fileExists(q8Path) ? q8Path : ""));
 
-        if (handle->useGpu && !qi21Path.empty() && img2.empty()) {
+        if (!qi21Path.empty() && img2.empty()) {
+            int mode = handle->backendMode;
+            if (mode == 0) {
+                auto envInfo = qi21::detectDeviceEnvironment(handle->modelDir + "/qnn");
+                mode = (int)envInfo.recommended;
+                LOGI("AUTO backend resolved to %d (%s)", mode, envInfo.summary.c_str());
+            }
+            std::string pStr = toString(env, prompt);
+            std::string outStr = toString(env, outputPng);
             if (img1.empty()) {
-                ok = handle->useVulkan
-                         ? runStreamingDmd2T2IImpl<qi21::VkQi21Engine>(handle, qi21Path, toString(env, prompt),
-                                                                       toString(env, outputPng), seed, width, height, cb)
-                         : runStreamingDmd2T2IImpl<qi21::Qi21Engine>(handle, qi21Path, toString(env, prompt),
-                                                                     toString(env, outputPng), seed, width, height, cb);
+                if (mode == 1) ok = runStreamingDmd2T2IImpl<qi21::CpuQi21Engine>(handle, qi21Path, pStr, outStr, seed, width, height, cb);
+                else if (mode == 3) ok = runStreamingDmd2T2IImpl<qi21::VkQi21Engine>(handle, qi21Path, pStr, outStr, seed, width, height, cb);
+                else if (mode == 4) ok = runStreamingDmd2T2IImpl<qi21::QnnQi21Engine>(handle, qi21Path, pStr, outStr, seed, width, height, cb);
+                else ok = runStreamingDmd2T2IImpl<qi21::Qi21Engine>(handle, qi21Path, pStr, outStr, seed, width, height, cb);
             } else {
-                ok = handle->useVulkan
-                         ? runStreamingDmd2EditImpl<qi21::VkQi21Engine>(handle, qi21Path, toString(env, prompt), img1,
-                                                                        toString(env, outputPng), seed, width, height, cb)
-                         : runStreamingDmd2EditImpl<qi21::Qi21Engine>(handle, qi21Path, toString(env, prompt), img1,
-                                                                      toString(env, outputPng), seed, width, height, cb);
+                if (mode == 1) ok = runStreamingDmd2EditImpl<qi21::CpuQi21Engine>(handle, qi21Path, pStr, img1, outStr, seed, width, height, cb);
+                else if (mode == 3) ok = runStreamingDmd2EditImpl<qi21::VkQi21Engine>(handle, qi21Path, pStr, img1, outStr, seed, width, height, cb);
+                else if (mode == 4) ok = runStreamingDmd2EditImpl<qi21::QnnQi21Engine>(handle, qi21Path, pStr, img1, outStr, seed, width, height, cb);
+                else ok = runStreamingDmd2EditImpl<qi21::Qi21Engine>(handle, qi21Path, pStr, img1, outStr, seed, width, height, cb);
             }
         } else if (handle->qwen) {
             handle->model->setTurbo(turbo);

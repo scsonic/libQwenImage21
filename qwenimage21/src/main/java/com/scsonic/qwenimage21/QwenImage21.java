@@ -443,14 +443,38 @@ public final class QwenImage21 implements AutoCloseable {
         return options.turbo ? 6 : requested;
     }
 
-    /** Runs a W4A16 GEMM (1024x12288x4096) micro-benchmark on both OpenCL and Vulkan on this device. */
-    public static String benchmarkGemm() {
-        return nativeBenchmarkGemm();
+    /** Compute backends for streaming DiT execution. */
+    public static final int BACKEND_AUTO   = 0;
+    public static final int BACKEND_CPU    = 1;
+    public static final int BACKEND_OPENCL = 2;
+    public static final int BACKEND_VULKAN = 3;
+    public static final int BACKEND_NPU    = 4;
+
+    /** Detects SoC vendor (Qualcomm vs non-Qualcomm), Hexagon NPU (QNN HTP), OpenCL, and Vulkan. */
+    public static String detectEnvironment(File modelDir) {
+        String qnnDir = modelDir != null ? new File(modelDir, "qnn").getAbsolutePath() : "";
+        return nativeDetectEnvironment(qnnDir);
     }
 
-    /** Configures streaming backend (OpenCL vs Vulkan), DiT precision (Q4 vs Q8), and Text Encoder (8B vs 4B). */
+    /** Runs a W4A16 GEMM (256x4096x4096) micro-benchmark across CPU, OpenCL, Vulkan, and Qualcomm NPU. */
+    public static String benchmarkGemm(File modelDir) {
+        String qnnDir = modelDir != null ? new File(modelDir, "qnn").getAbsolutePath() : "";
+        return nativeBenchmarkGemm(qnnDir);
+    }
+
+    /** Backward-compatible overload without modelDir. */
+    public static String benchmarkGemm() {
+        return nativeBenchmarkGemm("");
+    }
+
+    /** Configures streaming backend (BACKEND_AUTO/CPU/OPENCL/VULKAN/NPU), DiT precision (Q4/Q8), and Text Encoder (8B/4B). */
+    public synchronized void setStreamingConfig(int backendMode, boolean useDitQ8, boolean useTextEncoder4B) {
+        if (handle != 0) nativeSetStreamingConfig(handle, backendMode, useDitQ8, useTextEncoder4B);
+    }
+
+    /** Backward-compatible overload (OpenCL vs Vulkan). */
     public synchronized void setStreamingConfig(boolean useVulkan, boolean useDitQ8, boolean useTextEncoder4B) {
-        if (handle != 0) nativeSetStreamingConfig(handle, useVulkan, useDitQ8, useTextEncoder4B);
+        setStreamingConfig(useVulkan ? BACKEND_VULKAN : BACKEND_OPENCL, useDitQ8, useTextEncoder4B);
     }
 
     /** MemAvailable of the device in MB (or -1). */
@@ -492,10 +516,12 @@ public final class QwenImage21 implements AutoCloseable {
     private static native long nativeCreate(String modelDir, boolean useGpu, boolean textEncoderOnCpu,
                                             boolean vaeOnCpu, int memoryMode, int threads);
 
-    private static native void nativeSetStreamingConfig(long handle, boolean useVulkan, boolean useDitQ8,
+    private static native void nativeSetStreamingConfig(long handle, int backendMode, boolean useDitQ8,
                                                         boolean useTextEncoder4B);
 
-    private static native String nativeBenchmarkGemm();
+    private static native String nativeDetectEnvironment(String qnnLibDir);
+
+    private static native String nativeBenchmarkGemm(String qnnLibDir);
 
     private static native int nativeGenerate(long handle, String prompt, String inputImage, String inputImage2,
                                              String outputPng, int steps, int seed, int width, int height,

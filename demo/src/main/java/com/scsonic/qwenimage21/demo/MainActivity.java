@@ -128,7 +128,7 @@ public final class MainActivity extends Activity {
     };
 
     private SharedPreferences prefs;
-    private boolean useVulkan = false;
+    private int backendMode = QwenImage21.BACKEND_AUTO;
     private boolean useDitQ8 = false;
     private boolean useTextEncoder4B = false;
 
@@ -143,10 +143,10 @@ public final class MainActivity extends Activity {
     private TextView headerStatus;
 
     // Tab 1: Models & Settings
-    private TextView modelsSummary, deviceInfo, dlFileLabel, dlPercentLabel, benchResult;
+    private TextView modelsSummary, deviceInfo, dlFileLabel, dlPercentLabel, benchResult, envDetectInfo;
     private Button btnDownloadModels, btnRunBenchmark;
     private RadioGroup rgBackend, rgTextEncoder, rgDitQuant;
-    private RadioButton rbOpencl, rbVulkan, rbTe8b, rbTe4b, rbDitQ4, rbDitQ8;
+    private RadioButton rbAuto, rbCpu, rbOpencl, rbVulkan, rbNpu, rbTe8b, rbTe4b, rbDitQ4, rbDitQ8;
     private View dlProgressBox;
     private ProgressBar dlProgressBar;
     private LinearLayout modelFileList;
@@ -186,12 +186,12 @@ public final class MainActivity extends Activity {
         refCacheDir.mkdirs();
 
         prefs = getSharedPreferences("qi21_settings", MODE_PRIVATE);
-        useVulkan = prefs.getBoolean("use_vulkan", false);
+        backendMode = prefs.getInt("backend_mode", QwenImage21.BACKEND_AUTO);
         useDitQ8 = prefs.getBoolean("use_dit_q8", false);
         useTextEncoder4B = prefs.getBoolean("use_te_4b", false);
 
         queue = new JobQueueManager(this, modelDir);
-        queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
+        queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
         queue.setListener(this::refreshQueueUI);
 
         bindViews();
@@ -230,9 +230,13 @@ public final class MainActivity extends Activity {
         btnDownloadModels = findViewById(R.id.btn_download_models);
         btnRunBenchmark = findViewById(R.id.btn_run_benchmark);
         benchResult = findViewById(R.id.bench_result);
+        envDetectInfo = findViewById(R.id.env_detect_info);
         rgBackend = findViewById(R.id.rg_backend);
+        rbAuto = findViewById(R.id.rb_auto);
+        rbCpu = findViewById(R.id.rb_cpu);
         rbOpencl = findViewById(R.id.rb_opencl);
         rbVulkan = findViewById(R.id.rb_vulkan);
+        rbNpu = findViewById(R.id.rb_npu);
         rgTextEncoder = findViewById(R.id.rg_text_encoder);
         rbTe8b = findViewById(R.id.rb_te_8b);
         rbTe4b = findViewById(R.id.rb_te_4b);
@@ -310,29 +314,43 @@ public final class MainActivity extends Activity {
             }
         });
 
-        rbVulkan.setChecked(useVulkan);
-        rbOpencl.setChecked(!useVulkan);
+        rbAuto.setChecked(backendMode == QwenImage21.BACKEND_AUTO);
+        rbCpu.setChecked(backendMode == QwenImage21.BACKEND_CPU);
+        rbOpencl.setChecked(backendMode == QwenImage21.BACKEND_OPENCL);
+        rbVulkan.setChecked(backendMode == QwenImage21.BACKEND_VULKAN);
+        rbNpu.setChecked(backendMode == QwenImage21.BACKEND_NPU);
         rbTe4b.setChecked(useTextEncoder4B);
         rbTe8b.setChecked(!useTextEncoder4B);
         rbDitQ8.setChecked(useDitQ8);
         rbDitQ4.setChecked(!useDitQ8);
 
+        new Thread(() -> {
+            String envTxt;
+            try { envTxt = QwenImage21.detectEnvironment(modelDir); }
+            catch (Throwable t) { envTxt = "Env detect error: " + t.getMessage(); }
+            String finalEnv = envTxt;
+            runOnUiThread(() -> envDetectInfo.setText(finalEnv));
+        }, "Qi21EnvDetect").start();
+
         rgBackend.setOnCheckedChangeListener((g, id) -> {
-            useVulkan = (id == R.id.rb_vulkan);
-            prefs.edit().putBoolean("use_vulkan", useVulkan).apply();
-            queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
-            Toast.makeText(this, "Backend: " + (useVulkan ? "Vulkan Compute" : "OpenCL"), Toast.LENGTH_SHORT).show();
+            if (id == R.id.rb_cpu) backendMode = QwenImage21.BACKEND_CPU;
+            else if (id == R.id.rb_opencl) backendMode = QwenImage21.BACKEND_OPENCL;
+            else if (id == R.id.rb_vulkan) backendMode = QwenImage21.BACKEND_VULKAN;
+            else if (id == R.id.rb_npu) backendMode = QwenImage21.BACKEND_NPU;
+            else backendMode = QwenImage21.BACKEND_AUTO;
+            prefs.edit().putInt("backend_mode", backendMode).apply();
+            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
         });
         rgTextEncoder.setOnCheckedChangeListener((g, id) -> {
             useTextEncoder4B = (id == R.id.rb_te_4b);
             prefs.edit().putBoolean("use_te_4b", useTextEncoder4B).apply();
-            queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
+            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
             refreshModelStatus();
         });
         rgDitQuant.setOnCheckedChangeListener((g, id) -> {
             useDitQ8 = (id == R.id.rb_dit_q8);
             prefs.edit().putBoolean("use_dit_q8", useDitQ8).apply();
-            queue.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
+            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
             refreshModelStatus();
         });
 
@@ -340,12 +358,12 @@ public final class MainActivity extends Activity {
             if (benchmarking) return;
             benchmarking = true;
             btnRunBenchmark.setEnabled(false);
-            btnRunBenchmark.setText("Running GEMM Benchmark...");
-            benchResult.setText("Running W4A16 GEMM (1024×12288×4096) on OpenCL & Vulkan...\nPlease wait ~3 seconds.");
+            btnRunBenchmark.setText("Running 4-Backend GEMM Benchmark...");
+            benchResult.setText("Running W4A16 GEMM (256×4096×4096) on CPU / OpenCL / Vulkan / Qualcomm NPU...\nPlease wait ~3-5 seconds.");
             new Thread(() -> {
                 String out;
                 try {
-                    out = QwenImage21.benchmarkGemm();
+                    out = QwenImage21.benchmarkGemm(modelDir);
                 } catch (Throwable t) {
                     out = "Benchmark error: " + t.getMessage();
                 }
@@ -353,7 +371,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     benchmarking = false;
                     btnRunBenchmark.setEnabled(true);
-                    btnRunBenchmark.setText("Run GEMM Micro-Benchmark (OpenCL vs Vulkan)");
+                    btnRunBenchmark.setText("Run GEMM Benchmark (CPU / OpenCL / NPU / Vulkan)");
                     benchResult.setText(finalOut);
                 });
             }, "Qi21Bench").start();

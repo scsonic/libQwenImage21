@@ -59,12 +59,12 @@ public final class JobQueueManager {
     private boolean paused = false;
     private boolean workerRunning = false;
     private boolean shutdown = false;
-    private volatile boolean useVulkan = false;
+    private volatile int backendMode = QwenImage21.BACKEND_AUTO;
     private volatile boolean useDitQ8 = false;
     private volatile boolean useTextEncoder4B = false;
 
-    public void setStreamingConfig(boolean useVulkan, boolean useDitQ8, boolean useTextEncoder4B) {
-        this.useVulkan = useVulkan;
+    public void setStreamingConfig(int backendMode, boolean useDitQ8, boolean useTextEncoder4B) {
+        this.backendMode = backendMode;
         this.useDitQ8 = useDitQ8;
         this.useTextEncoder4B = useTextEncoder4B;
     }
@@ -249,7 +249,7 @@ public final class JobQueueManager {
             opts.threads = 4;
 
             try (QwenImage21 qi = new QwenImage21(modelDir, opts)) {
-                qi.setStreamingConfig(useVulkan, useDitQ8, useTextEncoder4B);
+                qi.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
                 QwenImage21.ProgressListener pl = p -> {
                     synchronized (lock) {
                         job.progress = p;
