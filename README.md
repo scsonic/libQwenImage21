@@ -106,6 +106,26 @@ All 8 renders below were generated on-device on **QCS8550 (Snapdragon 8 Gen 2 / 
 
 *(DiT Peak RAM at 512²: **~745 MiB** via 2-slot layer streaming, vs ~5.5 GB in the previous MNN 6-step Turbo / 20-step base builds.)*
 
+### Cross-Device & 8 GB RAM Support (Google Pixel 7 · Tensor G2 / Mali-G710 · Auto Vulkan)
+
+The engine automatically detects **Qualcomm vs non-Qualcomm** SoCs (`Auto` backend mode):
+- **Qualcomm Snapdragon / QCS**: Uses **OpenCL W4A16** (670 GFLOPS on Adreno 740) or optional **Qualcomm NPU W4A16** (`QNN Hexagon HTP` via QAIRT `QNN_QUANTIZATION_ENCODING_BW_FLOAT_BLOCK`).
+- **Non-Qualcomm (Google Pixel / MediaTek Dimensity / Exynos)**: Automatically disables Qualcomm NPU and selects the tuned **Vulkan Compute W4A16** backend (shared-memory `4×1` tile, `(32, 2)` workgroup) + **ARM64 NEON FP16 CPU** fallback.
+
+**Google Pixel 7 (8 GB RAM, Tensor G2 / Mali-G710, Android 17) Real Measurements:**
+
+| Benchmark / Mode | Backend | Result | Peak RAM |
+|---|---|---|---:|
+| GEMM W4A16 (`256×4096×4096`) | **Vulkan Compute** (tuned shared-mem `4×1`) | **39.3 ms · 218.8 GFLOPS** (`cos=0.99999`, **5.6× faster** than unoptimized Vulkan) | — |
+| GEMM W4A16 (`256×4096×4096`) | **CPU** (ARM64 NEON FP16, 8 threads) | **117–140 ms · 61–73 GFLOPS** (`cos=1.00000`, **2.8× faster** than scalar) | — |
+| GEMM W4A16 (`256×4096×4096`) | **OpenCL** (`Mali-G710`) | **145–155 ms · 55–59 GFLOPS** | — |
+| **End-to-End T2I `320×320` (App, 2 steps)** | **Auto → Vulkan + Qwen3-VL-4B (`proj_4b_to_8b.bin`)** | **74.7 s** (TE 11.0 s + Prefix 5.5 s + Step1 27.9 s + Step2 29.8 s + VAE 0.4 s) | **3.56 GiB (0 OOM!)** |
+
+<p>
+<img src="docs/screenshots/pixel7_bench.png" width="30%"/>
+<img src="docs/screenshots/pixel7_queue_done.png" width="30%"/>
+</p>
+
 **Also in this repo:** a distilled [Tiny VAE](docs/TINY_VAE.md) (default — ~200x faster decode, near-identical
 output), [multi-reference editing](docs/MULTI_REF.md) (up to 2 images), and a [Download tab](#quick-start-demo-app)
 with per-file size/status so you only fetch what you use.

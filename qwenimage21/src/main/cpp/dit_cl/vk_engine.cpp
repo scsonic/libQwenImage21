@@ -295,7 +295,8 @@ void VkQi21Engine::ringEnd() {
 
 void VkQi21Engine::cmdQLinear(const VkBufferObj& X, const VkBufferObj& blob, uint64_t q_off, uint64_t sm_off,
                               const VkBufferObj& Y, int M, int N, int K) {
-    const VkPipe& p = (hdr_.version == kFormatVersionQ8) ? p_gemm_q8_ : p_gemm_q4_;
+    bool is_q8 = (hdr_.version == kFormatVersionQ8);
+    const VkPipe& p = is_q8 ? p_gemm_q8_ : p_gemm_q4_;
     VkBuffer bufs[4] = {X.buffer, blob.buffer, blob.buffer, Y.buffer};
     VkDeviceSize szs[4] = {X.size, blob.size, blob.size, Y.size};
     VkDescriptorSet ds = vk_.bindBuffers(p, bufs, szs);
@@ -303,7 +304,12 @@ void VkQi21Engine::cmdQLinear(const VkBufferObj& X, const VkBufferObj& blob, uin
     vk_.api.vkCmdBindPipeline(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline);
     vk_.api.vkCmdBindDescriptorSets(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &ds, 0, nullptr);
     vk_.api.vkCmdPushConstants(vk_.cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-    vk_.api.vkCmdDispatch(vk_.cmd, ceilDivU32(ceilDivU32((uint32_t)N, 4), 16), ceilDivU32(ceilDivU32((uint32_t)M, 4), 4), 1);
+    if (is_q8) {
+        vk_.api.vkCmdDispatch(vk_.cmd, ceilDivU32(ceilDivU32((uint32_t)N, 4), 16), ceilDivU32(ceilDivU32((uint32_t)M, 4), 4), 1);
+    } else {
+        // Shared-memory 4x1 kernel with local_size=(32, 2): covers 32 cols x 8 rows per workgroup!
+        vk_.api.vkCmdDispatch(vk_.cmd, ceilDivU32((uint32_t)N, 32), ceilDivU32((uint32_t)M, 8), 1);
+    }
     vk_.barrierCompute();
 }
 

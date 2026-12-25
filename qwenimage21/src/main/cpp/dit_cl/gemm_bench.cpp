@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 namespace qi21 {
@@ -145,11 +146,12 @@ GemmBenchResult runGemmMicroBenchmark(const std::string& qnnLibDir) {
 
     std::vector<uint16_t> yCpu, yCl, yVk, yNpu;
 
-    // 1. CPU W4A16 (4 threads)
+    // 1. CPU W4A16 (ARM64 NEON FP16, up to 8 threads)
     {
         yCpu.resize((size_t)M * N);
+        int nt = std::max(4, std::min(8, (int)std::thread::hardware_concurrency()));
         double t0 = now_ms();
-        CpuQi21Engine::gemmQ4W4A16Cpu(hX.data(), hWq.data(), hWsm.data(), yCpu.data(), M, N, K, 4);
+        CpuQi21Engine::gemmQ4W4A16Cpu(hX.data(), hWq.data(), hWsm.data(), yCpu.data(), M, N, K, nt);
         double dt = now_ms() - t0;
         res.cpu_ok = true;
         res.cpu_ms = dt;
@@ -233,8 +235,8 @@ GemmBenchResult runGemmMicroBenchmark(const std::string& qnnLibDir) {
                 VkBuffer bufs[4] = {bX.buffer, bWq.buffer, bWsm.buffer, bY.buffer};
                 VkDeviceSize szs[4] = {bX.size, bWq.size, bWsm.size, bY.size};
                 VkDescriptorSet ds = vk.bindBuffers(pipe, bufs, szs);
-                uint32_t gx = (uint32_t)((N / 4 + 15) / 16);
-                uint32_t gy = (uint32_t)((M / 4 + 3) / 4);
+                uint32_t gx = (uint32_t)((N + 31) / 32);
+                uint32_t gy = (uint32_t)((M + 7) / 8);
                 for (int i = 0; i < kWarmup; ++i) {
                     vk.beginCmd();
                     vk.api.vkCmdBindPipeline(vk.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);

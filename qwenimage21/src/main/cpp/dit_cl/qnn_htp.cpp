@@ -162,14 +162,15 @@ DeviceEnvInfo detectDeviceEnvironment(const std::string& qnnLibDir) {
     }
 
     // Auto-select policy:
-    // On Qualcomm: prefer OpenCL (proven 670 GFLOPS) or NPU when explicitly chosen;
-    // on non-Qualcomm (MTK / Pixel / Exynos): OpenCL if exposed, else Vulkan, else CPU.
+    // - On Qualcomm Snapdragon: prefer OpenCL (670 GFLOPS on Adreno 740).
+    // - On non-Qualcomm (Google Tensor / MTK Mali / Exynos): prefer Vulkan Compute
+    //   (225+ GFLOPS on Mali-G710, 4x faster than Mali OpenCL and always accessible in Android Apps).
     if (info.is_qualcomm && info.has_opencl) {
-        info.recommended = ComputeBackend::OPENCL;
-    } else if (info.has_opencl) {
         info.recommended = ComputeBackend::OPENCL;
     } else if (info.has_vulkan) {
         info.recommended = ComputeBackend::VULKAN;
+    } else if (info.has_opencl) {
+        info.recommended = ComputeBackend::OPENCL;
     } else {
         info.recommended = ComputeBackend::CPU;
     }

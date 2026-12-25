@@ -1,5 +1,9 @@
 #include "cpu_engine.h"
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -193,10 +197,70 @@ void swigluCpu(const uint16_t* GU, uint16_t* Out, int M, int MLP, int nt) {
 void CpuQi21Engine::gemmQ4W4A16Cpu(const uint16_t* X, const uint8_t* Wq, const uint16_t* Wsm,
                                    uint16_t* Y, int M, int N, int K, int num_threads) {
     const int nblocks = K >> 5;
-    // Convert X to FP32 once (fast, L2-friendly)
+#if defined(__ARM_NEON) && defined(__ARM_FP16_FORMAT_IEEE)
+    const __fp16* Xh = reinterpret_cast<const __fp16*>(X);
+    const __fp16* Wsmh = reinterpret_cast<const __fp16*>(Wsm);
+    __fp16* Yh = reinterpret_cast<__fp16*>(Y);
+    const int mGroups = (M + 3) >> 2;
+    parallelFor(mGroups, num_threads, [&](int gs, int ge) {
+        std::vector<float> acc0(N), acc1(N), acc2(N), acc3(N);
+        const uint8x16_t mask0f = vdupq_n_u8(0x0F);
+        for (int g = gs; g < ge; ++g) {
+            int m0 = g * 4;
+            int r0 = m0, r1 = std::min(m0 + 1, M - 1), r2 = std::min(m0 + 2, M - 1), r3 = std::min(m0 + 3, M - 1);
+            std::fill(acc0.begin(), acc0.end(), 0.0f);
+            std::fill(acc1.begin(), acc1.end(), 0.0f);
+            std::fill(acc2.begin(), acc2.end(), 0.0f);
+            std::fill(acc3.begin(), acc3.end(), 0.0f);
+            for (int kb = 0; kb < nblocks; ++kb) {
+                const __fp16* x0 = Xh + (size_t)r0 * K + kb * 32;
+                const __fp16* x1 = Xh + (size_t)r1 * K + kb * 32;
+                const __fp16* x2 = Xh + (size_t)r2 * K + kb * 32;
+                const __fp16* x3 = Xh + (size_t)r3 * K + kb * 32;
+                float16x8x2_t x0a = vld2q_f16(x0), x0b = vld2q_f16(x0 + 16);
+                float16x8x2_t x1a = vld2q_f16(x1), x1b = vld2q_f16(x1 + 16);
+                float16x8x2_t x2a = vld2q_f16(x2), x2b = vld2q_f16(x2 + 16);
+                float16x8x2_t x3a = vld2q_f16(x3), x3b = vld2q_f16(x3 + 16);
+                auto sum4 = [](float16x8x2_t a, float16x8x2_t b) {
+                    float16x8_t s = vaddq_f16(vaddq_f16(a.val[0], a.val[1]), vaddq_f16(b.val[0], b.val[1]));
+                    return vaddvq_f32(vaddq_f32(vcvt_f32_f16(vget_low_f16(s)), vcvt_f32_f16(vget_high_f16(s))));
+                };
+                float s0 = sum4(x0a, x0b), s1 = sum4(x1a, x1b), s2 = sum4(x2a, x2b), s3 = sum4(x3a, x3b);
+                const uint8_t* qb = Wq + (size_t)kb * N * 16;
+                const __fp16* smb = Wsmh + (size_t)kb * N * 2;
+                for (int n = 0; n < N; ++n) {
+                    uint8x16_t raw = vld1q_u8(qb + (size_t)n * 16);
+                    uint8x16_t lo8 = vandq_u8(raw, mask0f);
+                    uint8x16_t hi8 = vshrq_n_u8(raw, 4);
+                    float16x8_t w_lo0 = vcvtq_f16_u16(vmovl_u8(vget_low_u8(lo8)));
+                    float16x8_t w_lo1 = vcvtq_f16_u16(vmovl_u8(vget_high_u8(lo8)));
+                    float16x8_t w_hi0 = vcvtq_f16_u16(vmovl_u8(vget_low_u8(hi8)));
+                    float16x8_t w_hi1 = vcvtq_f16_u16(vmovl_u8(vget_high_u8(hi8)));
+                    auto dot32 = [&](float16x8x2_t a, float16x8x2_t b) {
+                        float16x8_t d = vmulq_f16(a.val[0], w_lo0);
+                        d = vfmaq_f16(d, a.val[1], w_hi0);
+                        d = vfmaq_f16(d, b.val[0], w_lo1);
+                        d = vfmaq_f16(d, b.val[1], w_hi1);
+                        return vaddvq_f32(vaddq_f32(vcvt_f32_f16(vget_low_f16(d)), vcvt_f32_f16(vget_high_f16(d))));
+                    };
+                    float sc = (float)smb[2 * n], mn = (float)smb[2 * n + 1];
+                    acc0[n] += sc * dot32(x0a, x0b) - mn * s0;
+                    acc1[n] += sc * dot32(x1a, x1b) - mn * s1;
+                    acc2[n] += sc * dot32(x2a, x2b) - mn * s2;
+                    acc3[n] += sc * dot32(x3a, x3b) - mn * s3;
+                }
+            }
+            for (int n = 0; n < N; ++n) {
+                if (m0 + 0 < M) Yh[(size_t)(m0 + 0) * N + n] = (__fp16)acc0[n];
+                if (m0 + 1 < M) Yh[(size_t)(m0 + 1) * N + n] = (__fp16)acc1[n];
+                if (m0 + 2 < M) Yh[(size_t)(m0 + 2) * N + n] = (__fp16)acc2[n];
+                if (m0 + 3 < M) Yh[(size_t)(m0 + 3) * N + n] = (__fp16)acc3[n];
+            }
+        }
+    });
+#else
     std::vector<float> Xf((size_t)M * K);
     for (size_t i = 0; i < Xf.size(); ++i) Xf[i] = fp16ToF32(X[i]);
-
     parallelFor(M, num_threads, [&](int ms, int me) {
         std::vector<float> acc(N);
         for (int m = ms; m < me; ++m) {
@@ -215,15 +279,14 @@ void CpuQi21Engine::gemmQ4W4A16Cpu(const uint16_t* X, const uint8_t* Wq, const u
                         uint8_t byte = q[b];
                         dot += xb[2 * b] * (float)(byte & 0xF) + xb[2 * b + 1] * (float)(byte >> 4);
                     }
-                    float sc = fp16ToF32(smb_row[2 * n]);
-                    float mn = fp16ToF32(smb_row[2 * n + 1]);
-                    acc[n] += sc * dot - mn * xsum;
+                    acc[n] += fp16ToF32(smb_row[2 * n]) * dot - fp16ToF32(smb_row[2 * n + 1]) * xsum;
                 }
             }
             uint16_t* ym = Y + (size_t)m * N;
             for (int n = 0; n < N; ++n) ym[n] = f32ToFp16(acc[n]);
         }
     });
+#endif
 }
 
 void CpuQi21Engine::gemmQ8W8A16Cpu(const uint16_t* X, const uint8_t* Wq, const uint16_t* Wsm,
@@ -264,7 +327,7 @@ bool CpuQi21Engine::load(const std::string& qi21_path, bool verbose) {
         unload();
         return false;
     }
-    threads_ = std::max(2, std::min(6, (int)std::thread::hardware_concurrency()));
+    threads_ = std::max(2, std::min(8, (int)std::thread::hardware_concurrency()));
     img_in_w_.resize((size_t)hdr_.dim * hdr_.in_ch);
     proj_out_w_.resize((size_t)hdr_.in_ch * hdr_.dim);
     if (!preadExact(fd_, img_in_w_.data(), img_in_w_.size() * 2, (off_t)(hdr_.global_offset + hdr_.global_offsets[G_IMG_IN_W])) ||

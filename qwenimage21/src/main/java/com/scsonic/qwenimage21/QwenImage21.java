@@ -284,10 +284,18 @@ public final class QwenImage21 implements AutoCloseable {
     /** Loads the runtime; the heavy stages are loaded lazily during generation. */
     public QwenImage21(File modelDir, Options options) {
         Options o = options != null ? options : new Options();
-        boolean hasDmd2 = new File(modelDir, "dit_dmd2_2step.qi21").isFile();
-        String[] reqDit = hasDmd2 ? DMD2_2STEP_DIT_FILES : ditFiles(o.dit2Bit, o.turbo);
-        String missing = missing(modelDir, concat(concat(SHARED_FILES, reqDit),
-                o.tinyVae ? TINY_VAE_FILES : REAL_VAE_FILES));
+        boolean hasQi21 = new File(modelDir, "dit_dmd2_2step.qi21").isFile()
+                || new File(modelDir, "dit_dmd2_2step_q8.qi21").isFile();
+        boolean hasTe4b = new File(modelDir, "text_encoder_4b/llm.mnn.weight").isFile();
+        boolean hasTe8b = new File(modelDir, "text_encoder/llm.mnn.weight").isFile();
+        String missing;
+        if (hasQi21 && (hasTe4b || hasTe8b)) {
+            missing = missing(modelDir, o.tinyVae ? TINY_VAE_FILES : REAL_VAE_FILES);
+        } else {
+            String[] reqDit = hasQi21 ? DMD2_2STEP_DIT_FILES : ditFiles(o.dit2Bit, o.turbo);
+            missing = missing(modelDir, concat(concat(SHARED_FILES, reqDit),
+                    o.tinyVae ? TINY_VAE_FILES : REAL_VAE_FILES));
+        }
         if (missing != null) {
             throw new IllegalArgumentException("Qwen-Image-2.1 model files missing in " + modelDir + ": " + missing);
         }
