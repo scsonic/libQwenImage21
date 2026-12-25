@@ -53,16 +53,40 @@ Prebuilt APK/AAR: **[Releases](https://github.com/scsonic/libQwenImage21/release
 
 *Left: Base 512×512 T2I portrait (105.4 s). Right three (each ~96 s at 384×384): hairstyle edit (high ponytail) · outfit edit (cream knit sweater & plaid scarf) · pose edit (sitting on a bench reading a book).*
 
-### Redesigned 4-Tab Demo App UI (All English)
+### 2×2 Model Matrix Comparison (DiT Q4 / Q8 × Text Encoder 4B / 8B)
+
+All 8 renders below were generated on-device on **QCS8550 (Snapdragon 8 Gen 2 / Adreno 740)** using the native OpenCL Layer-by-Layer Streaming engine (2 steps, `seed=42`), comparing **4-bit Q4** (`dit_dmd2_2step.qi21`, 4.4 GB) vs **8-bit Q8** (`dit_dmd2_2step_q8.qi21`, 7.6 GB) and **Qwen3-VL-4B + 4B→8B Ridge Adapter** (`proj_4b_to_8b.bin`, 20 MB) vs native **Qwen3-VL-8B**:
+
+**1. Text-to-Image 2×2 (`512×512`, 2 steps):**
+
+<p><img src="docs/matrix_t2i_2x2.jpg" width="96%"/></p>
+
+| DiT \ Text Encoder | **Qwen3-VL-4B (+ 4B→8B Adapter)** | **Qwen3-VL-8B (Native)** |
+|---|---|---|
+| **DiT 4-bit (Q4)** | **102.2 s** (TE 11.6 s + DiT 89.5 s) · **Peak 3.51 GB** | **111.6 s** (TE 22.5 s + DiT 88.1 s) · **Peak 5.34 GB** |
+| **DiT 8-bit (Q8)** | **219.1 s** (TE 14.0 s + DiT 203.6 s) · **Peak 3.50 GB** | **250.3 s** (TE 31.5 s + DiT 217.1 s) · **Peak 4.49 GB** |
+
+**2. Image-to-Image Edit 2×2 (`384×384`, 2 steps — *"high ponytail + warm beige knit sweater"*):**
+
+<p><img src="docs/matrix_i2i_2x2.jpg" width="96%"/></p>
+
+| DiT \ Text Encoder | **Qwen3-VL-4B (+ 4B→8B Adapter)** | **Qwen3-VL-8B (Native)** |
+|---|---|---|
+| **DiT 4-bit (Q4)** | **89.9 s** (VL 16.0 s + DiT 72.5 s) · **Peak 3.51 GB** | **141.2 s** (VL 26.4 s + DiT 113.3 s) · **Peak 5.34 GB** |
+| **DiT 8-bit (Q8)** | **202.2 s** (VL 19.3 s + DiT 181.0 s) · **Peak 3.51 GB** | **197.2 s** (VL 32.1 s + DiT 163.5 s) · **Peak 5.09 GB** |
+
+> **Takeaways:** **Q4 + 4B** is the lightest & fastest combo (**3.51 GB Peak RAM** — fits comfortably on 8 GB phones, ~90–102 s). **Q4 + 8B** gives the strongest multi-attribute I2I edit instruction following while staying fast. **Q8** preserves slightly smoother micro-detail/lighting at ~1.8–2× DiT compute cost.
+
+### Redesigned 4-Tab Demo App UI (All English · OpenCL & Vulkan)
 
 <p>
-<img src="docs/app_tab1_about.png" width="23%"/>
+<img src="docs/screenshots/tab1_models_settings_bench.png" width="23%"/>
 <img src="docs/app_tab2_t2i.png" width="23%"/>
 <img src="docs/app_tab3_i2i.png" width="23%"/>
 <img src="docs/app_tab4_queue.png" width="23%"/>
 </p>
 
-*Left to right: **About & Models** (DMD2 HF + GitHub links, auto file check, sizes, download %) · **Text → Image** (presets 256²–1080p + Custom ×32, semi-transparent blocker when models missing) · **Image → Image** (multi-select up to 5 reference images) · **Queue** (persistent job history, Pause/Resume All, elapsed time, one-tap Retry/Re-run with randomized seed).*
+*Left to right: **Models & Settings** (OpenCL / Vulkan backend toggle, live on-device GEMM Micro-Benchmark, categorized Text Encoder 8B/4B + DiT Q4/Q8 + Shared Tiny VAE downloads, DMD2 HF & GitHub links) · **Text → Image** (presets 256²–1080p + Custom ×32, semi-transparent blocker when models missing) · **Image → Image** (multi-select up to 5 reference images) · **Queue** (persistent job history, Pause/Resume All, elapsed time, one-tap Retry/Re-run with randomized seed).*
 
 ### On-Device Benchmarks (QCS8550 / Snapdragon 8 Gen 2 / Adreno 740)
 

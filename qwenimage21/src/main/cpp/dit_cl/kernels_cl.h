@@ -117,10 +117,10 @@ __kernel void gemm_q4_w4a16(
 // -----------------------------------------------------------------------------
 #define QI21_STEP_Q8_WORD(u0, u1, u2, u3, cb) \
     { \
-        const half4 x0 = X4[r0 * K4 + (cb)]; \
-        const half4 x1 = X4[r1 * K4 + (cb)]; \
-        const half4 x2 = X4[r2 * K4 + (cb)]; \
-        const half4 x3 = X4[r3 * K4 + (cb)]; \
+        const half4 x0 = X4[r0 * K4 + (cb)] * (half4)(0.0078125h); \
+        const half4 x1 = X4[r1 * K4 + (cb)] * (half4)(0.0078125h); \
+        const half4 x2 = X4[r2 * K4 + (cb)] * (half4)(0.0078125h); \
+        const half4 x3 = X4[r3 * K4 + (cb)] * (half4)(0.0078125h); \
         half4 w; \
         w = (half4)((half)(char)((u0) & 255u), (half)(char)((u1) & 255u), (half)(char)((u2) & 255u), (half)(char)((u3) & 255u)); \
         d0 = mad((half4)(x0.x), w, d0); d1 = mad((half4)(x1.x), w, d1); d2 = mad((half4)(x2.x), w, d2); d3 = mad((half4)(x3.x), w, d3); \
@@ -162,7 +162,7 @@ __kernel void gemm_q8_w8a16(
             (float)Wsm[sm_off_h2 + wbase + 0].x,
             (float)Wsm[sm_off_h2 + wbase + 1].x,
             (float)Wsm[sm_off_h2 + wbase + 2].x,
-            (float)Wsm[sm_off_h2 + wbase + 3].x);
+            (float)Wsm[sm_off_h2 + wbase + 3].x) * 128.0f;
 
         const uint qb = q_off_u4 + wbase * 2u;
         const uint4 a0 = Wq[qb + 0], b0 = Wq[qb + 1];
