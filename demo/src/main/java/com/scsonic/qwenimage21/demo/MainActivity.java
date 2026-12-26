@@ -177,13 +177,16 @@ public final class MainActivity extends Activity {
     // Tab 2: T2I
     private EditText t2iPrompt, t2iSeed, t2iCustomW, t2iCustomH;
     private Spinner t2iSizeSpinner;
-    private View t2iCustomRow, t2iBlocker;
+    private View t2iCustomRow, t2iBlocker, t2iLastResultCard;
+    private TextView t2iLastResultMeta;
+    private ImageView t2iLastResultImg;
 
     // Tab 3: I2I
     private EditText i2iPrompt, i2iSeed, i2iCustomW, i2iCustomH;
     private Spinner i2iSizeSpinner;
-    private View i2iCustomRow, i2iBlocker;
-    private TextView i2iRefLabel;
+    private View i2iCustomRow, i2iBlocker, i2iLastResultCard;
+    private TextView i2iRefLabel, i2iLastResultMeta;
+    private ImageView i2iLastResultImg;
     private LinearLayout i2iRefStrip;
 
     // Tab 4: Queue
@@ -276,6 +279,9 @@ public final class MainActivity extends Activity {
         t2iCustomW = findViewById(R.id.t2i_custom_w);
         t2iCustomH = findViewById(R.id.t2i_custom_h);
         t2iBlocker = findViewById(R.id.t2i_blocker);
+        t2iLastResultCard = findViewById(R.id.t2i_last_result_card);
+        t2iLastResultMeta = findViewById(R.id.t2i_last_result_meta);
+        t2iLastResultImg = findViewById(R.id.t2i_last_result_img);
 
         i2iPrompt = findViewById(R.id.i2i_prompt);
         i2iSeed = findViewById(R.id.i2i_seed);
@@ -286,6 +292,12 @@ public final class MainActivity extends Activity {
         i2iBlocker = findViewById(R.id.i2i_blocker);
         i2iRefLabel = findViewById(R.id.i2i_ref_label);
         i2iRefStrip = findViewById(R.id.i2i_ref_strip);
+        i2iLastResultCard = findViewById(R.id.i2i_last_result_card);
+        i2iLastResultMeta = findViewById(R.id.i2i_last_result_meta);
+        i2iLastResultImg = findViewById(R.id.i2i_last_result_img);
+
+        findViewById(R.id.btn_t2i_clear_result).setOnClickListener(v -> t2iLastResultCard.setVisibility(View.GONE));
+        findViewById(R.id.btn_i2i_clear_result).setOnClickListener(v -> i2iLastResultCard.setVisibility(View.GONE));
 
         queueSummary = findViewById(R.id.queue_summary);
         btnQueuePauseResume = findViewById(R.id.btn_queue_pause_resume);
@@ -924,10 +936,7 @@ public final class MainActivity extends Activity {
                 retry.setTextSize(11f);
                 retry.setTextColor(Color.WHITE);
                 retry.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB")));
-                retry.setOnClickListener(v -> {
-                    queue.retryWithRandomSeed(j.id);
-                    Toast.makeText(this, "Enqueued new task with randomized seed", Toast.LENGTH_SHORT).show();
-                });
+                retry.setOnClickListener(v -> loadJobIntoEditor(j));
                 actions.addView(retry);
             }
             if (j.status != JobQueueManager.Status.RUNNING) {
@@ -942,6 +951,69 @@ public final class MainActivity extends Activity {
             }
             if (actions.getChildCount() > 0) card.addView(actions);
             queueList.addView(card);
+        }
+    }
+
+    private void loadJobIntoEditor(JobQueueManager.Job j) {
+        boolean hasImg = j.status == JobQueueManager.Status.DONE
+                && !j.outputPath.isEmpty() && new File(j.outputPath).isFile();
+        String resultHeader = String.format(Locale.US, "Previous Result · %d×%d · seed %d · %s",
+                j.width, j.height, j.seed, formatDuration(j.elapsedMs));
+
+        if (j.mode == JobQueueManager.Mode.T2I) {
+            t2iPrompt.setText(j.prompt);
+            t2iSeed.setText(String.valueOf(j.seed));
+            selectSizeInSpinner(t2iSizeSpinner, t2iCustomRow, t2iCustomW, t2iCustomH, j.width, j.height);
+            if (hasImg) {
+                t2iLastResultMeta.setText(resultHeader);
+                t2iLastResultImg.setImageBitmap(decodeThumbnail(j.outputPath, 960));
+                t2iLastResultImg.setOnClickListener(v -> showFullImage(j));
+                t2iLastResultCard.setVisibility(View.VISIBLE);
+            } else {
+                t2iLastResultCard.setVisibility(View.GONE);
+            }
+            switchTab(1);
+            Toast.makeText(this, "Loaded parameters & result into Text → Image", Toast.LENGTH_SHORT).show();
+        } else {
+            i2iPrompt.setText(j.prompt);
+            i2iSeed.setText(String.valueOf(j.seed));
+            selectSizeInSpinner(i2iSizeSpinner, i2iCustomRow, i2iCustomW, i2iCustomH, j.width, j.height);
+            selectedRefPaths.clear();
+            for (String p : j.refPaths) {
+                if (new File(p).isFile() && selectedRefPaths.size() < MAX_REFS) {
+                    selectedRefPaths.add(p);
+                }
+            }
+            refreshRefStrip();
+            if (hasImg) {
+                i2iLastResultMeta.setText(resultHeader);
+                i2iLastResultImg.setImageBitmap(decodeThumbnail(j.outputPath, 960));
+                i2iLastResultImg.setOnClickListener(v -> showFullImage(j));
+                i2iLastResultCard.setVisibility(View.VISIBLE);
+            } else {
+                i2iLastResultCard.setVisibility(View.GONE);
+            }
+            switchTab(2);
+            Toast.makeText(this, "Loaded parameters, references & result into Image → Image", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void selectSizeInSpinner(Spinner sp, View customRow, EditText cw, EditText ch, int w, int h) {
+        int match = -1;
+        for (int i = 0; i < PRESETS.length; i++) {
+            if (!PRESETS[i].custom && PRESETS[i].w == w && PRESETS[i].h == h) {
+                match = i;
+                break;
+            }
+        }
+        if (match >= 0) {
+            sp.setSelection(match);
+            customRow.setVisibility(View.GONE);
+        } else {
+            sp.setSelection(PRESETS.length - 1);
+            cw.setText(String.valueOf(w));
+            ch.setText(String.valueOf(h));
+            customRow.setVisibility(View.VISIBLE);
         }
     }
 
