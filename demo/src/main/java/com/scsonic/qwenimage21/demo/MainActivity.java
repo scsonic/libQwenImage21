@@ -3,14 +3,18 @@ package com.scsonic.qwenimage21.demo;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.StatFs;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.AdapterView;
@@ -31,9 +35,13 @@ import com.scsonic.qwenimage21.ModelDownloader;
 import com.scsonic.qwenimage21.QwenImage21;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
@@ -49,7 +57,9 @@ public final class MainActivity extends Activity {
     private static final String URL_DMD2_HF = "https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps";
     private static final String URL_GITHUB = "https://github.com/scsonic/libQwenImage21";
     private static final int REQ_PICK_REFS = 1001;
+    private static final int REQ_SAVE_IMAGE = 1002;
     private static final int MAX_REFS = 5;
+    private String pendingSaveSourcePath;
 
     private static final class SizePreset {
         final String label;
@@ -671,6 +681,11 @@ public final class MainActivity extends Activity {
                 if (p != null) selectedRefPaths.add(p);
             }
             refreshRefStrip();
+        } else if (req == REQ_SAVE_IMAGE && res == RESULT_OK && data != null && data.getData() != null) {
+            if (pendingSaveSourcePath != null) {
+                copyFileToUri(new File(pendingSaveSourcePath), data.getData(), "Image saved!");
+                pendingSaveSourcePath = null;
+            }
         }
     }
 
@@ -757,7 +772,9 @@ public final class MainActivity extends Activity {
             else err++;
         }
 
-        navQueue.setText("Queue\n(" + (running + queued) + ")");
+        navQueue.setText((running + queued) > 0
+                ? ("History\n(" + (running + queued) + " active)")
+                : ("History\n(" + list.size() + ")"));
         boolean paused = queue.isPaused();
         queueSummary.setText(String.format(Locale.US, "%sRun:%d · Wait:%d · Done:%d · Err:%d",
                 paused ? "[PAUSED] " : "", running, queued, done, err));
@@ -768,13 +785,15 @@ public final class MainActivity extends Activity {
         queueList.removeAllViews();
         if (list.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("No generation jobs yet.\nCreate a task in Text → Image or Image → Image.");
+            empty.setText("No history yet.\nCreate a task in Text → Image or Image → Image.");
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(0, dp(48), 0, 0);
             empty.setTextColor(Color.parseColor("#6B7280"));
             queueList.addView(empty);
             return;
         }
+
+        SimpleDateFormat dateFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
 
         for (JobQueueManager.Job j : list) {
             LinearLayout card = new LinearLayout(this);
@@ -787,7 +806,7 @@ public final class MainActivity extends Activity {
             clp.setMargins(0, 0, 0, dp(10));
             card.setLayoutParams(clp);
 
-            // Top row: mode/size/seed + status badge
+            // Top row: mode/size/seed + status/time badge
             LinearLayout top = new LinearLayout(this);
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
@@ -805,7 +824,7 @@ public final class MainActivity extends Activity {
             st.setTextSize(11f);
             st.setPadding(12, 4, 12, 4);
             if (j.status == JobQueueManager.Status.RUNNING) {
-                st.setText(String.format(Locale.US, "RUNNING %d%% (%.0fs)", j.progress, j.elapsedMs / 1000.0));
+                st.setText(String.format(Locale.US, "RUNNING %d%% (%s)", j.progress, formatDuration(j.elapsedMs)));
                 st.setTextColor(Color.parseColor("#1D4ED8"));
                 st.setBackgroundColor(Color.parseColor("#DBEAFE"));
             } else if (j.status == JobQueueManager.Status.QUEUED) {
@@ -813,7 +832,7 @@ public final class MainActivity extends Activity {
                 st.setTextColor(Color.parseColor("#92400E"));
                 st.setBackgroundColor(Color.parseColor("#FEF3C7"));
             } else if (j.status == JobQueueManager.Status.DONE) {
-                st.setText(String.format(Locale.US, "DONE · %.1f s", j.elapsedMs / 1000.0));
+                st.setText("DONE · " + formatDuration(j.elapsedMs));
                 st.setTextColor(Color.parseColor("#065F46"));
                 st.setBackgroundColor(Color.parseColor("#D1FAE5"));
             } else {
@@ -825,28 +844,44 @@ public final class MainActivity extends Activity {
             top.addView(st);
             card.addView(top);
 
+            // Timestamp + exact processing time subtitle
+            TextView timeTv = new TextView(this);
+            String timeStr = dateFmt.format(new Date(j.createdAt));
+            if (j.status == JobQueueManager.Status.DONE && j.elapsedMs > 0) {
+                timeStr += String.format(Locale.US, " · Processing time: %s (%.1f s)",
+                        formatDuration(j.elapsedMs), j.elapsedMs / 1000.0);
+            }
+            timeTv.setText(timeStr);
+            timeTv.setTextColor(Color.parseColor("#6B7280"));
+            timeTv.setTextSize(11f);
+            timeTv.setPadding(0, dp(2), 0, dp(2));
+            card.addView(timeTv);
+
             TextView promptTv = new TextView(this);
             promptTv.setText(j.prompt);
-            promptTv.setTextColor(Color.parseColor("#4B5563"));
+            promptTv.setTextColor(Color.parseColor("#374151"));
             promptTv.setTextSize(12f);
-            promptTv.setMaxLines(2);
-            promptTv.setPadding(0, dp(4), 0, dp(6));
+            promptTv.setMaxLines(3);
+            promptTv.setPadding(0, dp(2), 0, dp(6));
             card.addView(promptTv);
+
+            boolean hasImage = j.status == JobQueueManager.Status.DONE
+                    && !j.outputPath.isEmpty() && new File(j.outputPath).isFile();
 
             if (j.status == JobQueueManager.Status.RUNNING) {
                 ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
                 pb.setMax(100);
                 pb.setProgress(j.progress);
                 card.addView(pb);
-            } else if (j.status == JobQueueManager.Status.DONE && !j.outputPath.isEmpty() && new File(j.outputPath).isFile()) {
+            } else if (hasImage) {
                 ImageView thumb = new ImageView(this);
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(180));
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(200));
                 ilp.setMargins(0, dp(4), 0, dp(6));
                 thumb.setLayoutParams(ilp);
                 thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 thumb.setBackgroundColor(Color.parseColor("#F3F4F6"));
-                thumb.setImageBitmap(BitmapFactory.decodeFile(j.outputPath));
+                thumb.setImageBitmap(decodeThumbnail(j.outputPath, 960));
                 thumb.setOnClickListener(v -> showFullImage(j));
                 card.addView(thumb);
             } else if (j.status == JobQueueManager.Status.ERROR) {
@@ -863,11 +898,30 @@ public final class MainActivity extends Activity {
             actions.setOrientation(LinearLayout.HORIZONTAL);
             actions.setGravity(Gravity.END);
 
+            if (hasImage) {
+                Button saveGallery = new Button(this);
+                saveGallery.setText("Save");
+                saveGallery.setAllCaps(false);
+                saveGallery.setTextSize(11f);
+                saveGallery.setTextColor(Color.WHITE);
+                saveGallery.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#059669")));
+                saveGallery.setOnClickListener(v -> saveToGallery(j));
+                actions.addView(saveGallery);
+
+                Button saveAs = new Button(this);
+                saveAs.setText("Save As");
+                saveAs.setAllCaps(false);
+                saveAs.setTextSize(11f);
+                saveAs.setTextColor(Color.WHITE);
+                saveAs.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#0284C7")));
+                saveAs.setOnClickListener(v -> startSaveAs(j));
+                actions.addView(saveAs);
+            }
             if (j.status == JobQueueManager.Status.ERROR || j.status == JobQueueManager.Status.DONE) {
                 Button retry = new Button(this);
-                retry.setText(j.status == JobQueueManager.Status.ERROR ? "Retry (Random Seed)" : "Re-run (Random Seed)");
+                retry.setText(j.status == JobQueueManager.Status.ERROR ? "Retry" : "Re-run");
                 retry.setAllCaps(false);
-                retry.setTextSize(12f);
+                retry.setTextSize(11f);
                 retry.setTextColor(Color.WHITE);
                 retry.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB")));
                 retry.setOnClickListener(v -> {
@@ -878,9 +932,9 @@ public final class MainActivity extends Activity {
             }
             if (j.status != JobQueueManager.Status.RUNNING) {
                 Button del = new Button(this);
-                del.setText("Remove");
+                del.setText("Delete");
                 del.setAllCaps(false);
-                del.setTextSize(12f);
+                del.setTextSize(11f);
                 del.setTextColor(Color.parseColor("#374151"));
                 del.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E5E7EB")));
                 del.setOnClickListener(v -> queue.removeJob(j.id));
@@ -892,14 +946,114 @@ public final class MainActivity extends Activity {
     }
 
     private void showFullImage(JobQueueManager.Job j) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+
         ImageView iv = new ImageView(this);
         iv.setAdjustViewBounds(true);
         iv.setImageBitmap(BitmapFactory.decodeFile(j.outputPath));
+        box.addView(iv);
+
+        TextView info = new TextView(this);
+        info.setPadding(0, dp(8), 0, 0);
+        info.setTextSize(12f);
+        info.setTextColor(Color.parseColor("#374151"));
+        info.setText(String.format(Locale.US, "Size: %d×%d · Seed: %d · Time: %s (%.1f s)\nPrompt: %s",
+                j.width, j.height, j.seed, formatDuration(j.elapsedMs), j.elapsedMs / 1000.0, j.prompt));
+        box.addView(info);
+
         new AlertDialog.Builder(this)
-                .setTitle(j.width + "×" + j.height + " · " + String.format(Locale.US, "%.1f s", j.elapsedMs / 1000.0))
-                .setView(iv)
-                .setPositiveButton("Close", null)
+                .setTitle("History Preview")
+                .setView(box)
+                .setPositiveButton("Save to Gallery", (d, w) -> saveToGallery(j))
+                .setNeutralButton("Save As...", (d, w) -> startSaveAs(j))
+                .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private String suggestedFileName(JobQueueManager.Job j) {
+        String prefix = j.mode == JobQueueManager.Mode.I2I ? "qi21_edit_" : "qi21_t2i_";
+        return prefix + j.width + "x" + j.height + "_s" + j.seed + "_" + j.id + ".png";
+    }
+
+    private void saveToGallery(JobQueueManager.Job j) {
+        File src = new File(j.outputPath);
+        if (!src.isFile()) {
+            Toast.makeText(this, "Image file not found", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String fileName = suggestedFileName(j);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/QwenImage21");
+                Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) throw new IllegalStateException("MediaStore insert returned null");
+                copyFileToUri(src, uri, "Saved to Pictures/QwenImage21/" + fileName);
+            } else {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "QwenImage21");
+                dir.mkdirs();
+                File dst = new File(dir, fileName);
+                try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                Toast.makeText(this, "Saved to " + dst.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startSaveAs(JobQueueManager.Job j) {
+        File src = new File(j.outputPath);
+        if (!src.isFile()) {
+            Toast.makeText(this, "Image file not found", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingSaveSourcePath = src.getAbsolutePath();
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/png");
+        intent.putExtra(Intent.EXTRA_TITLE, suggestedFileName(j));
+        startActivityForResult(intent, REQ_SAVE_IMAGE);
+    }
+
+    private void copyFileToUri(File src, Uri dstUri, String successMsg) {
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = getContentResolver().openOutputStream(dstUri)) {
+            if (out == null) throw new IllegalStateException("Cannot open output stream");
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            Toast.makeText(this, successMsg, Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static Bitmap decodeThumbnail(String path, int maxDim) {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, opts);
+        int sample = 1;
+        while ((opts.outWidth / sample) > maxDim || (opts.outHeight / sample) > maxDim) sample *= 2;
+        opts.inJustDecodeBounds = false;
+        opts.inSampleSize = sample;
+        return BitmapFactory.decodeFile(path, opts);
+    }
+
+    private static String formatDuration(long ms) {
+        double sec = ms / 1000.0;
+        if (sec < 60.0) return String.format(Locale.US, "%.1f s", sec);
+        long totalSec = Math.round(sec);
+        long mins = totalSec / 60;
+        long rem = totalSec % 60;
+        return String.format(Locale.US, "%dm %02ds", mins, rem);
     }
 
     // ------------------------------------------------------------------ Helpers

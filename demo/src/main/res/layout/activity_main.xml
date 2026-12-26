@@ -3,6 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#F5F7FA"
+    android:fitsSystemWindows="true"
     android:orientation="vertical">
 
     <!-- Top Header -->
@@ -921,7 +922,7 @@
             </FrameLayout>
         </FrameLayout>
 
-        <!-- TAB 4: Queue -->
+        <!-- TAB 4: History (with Active Queue controls) -->
         <LinearLayout
             android:id="@+id/page_queue"
             android:layout_width="match_parent"
@@ -944,7 +945,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="0 jobs"
+                    android:text="History · 0 items"
                     android:textColor="#374151"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -1032,7 +1033,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackground"
-            android:text="Queue\n(0)"
+            android:text="History\n(0)"
             android:textAllCaps="false"
             android:textSize="11sp"
             android:textStyle="bold" />
