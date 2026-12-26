@@ -117,20 +117,28 @@ The engine automatically detects **Qualcomm vs non-Qualcomm** SoCs (`Auto` backe
 | Benchmark / Mode | Backend | Result | Peak RAM |
 |---|---|---|---:|
 | GEMM W4A16 (`256×4096×4096`) | **Vulkan Compute** (tuned shared-mem `4×1`) | **39.3 ms · 218.8 GFLOPS** (`cos=0.99999`, **5.6× faster** than unoptimized Vulkan) | — |
+| GEMM **W4A8** (`1024×4096×4096`) | **Vulkan 1.3 `OpSDot` (`dp4a`)** (per-32 dynamic INT8) | **104.6 ms · 328.6 GFLOPS** (`cos=0.99997` vs W4A16, **1.46×–1.49× faster**) | — |
 | GEMM W4A16 (`256×4096×4096`) | **CPU** (ARM64 NEON FP16, 8 threads) | **117–140 ms · 61–73 GFLOPS** (`cos=1.00000`, **2.8× faster** than scalar) | — |
 | GEMM W4A16 (`256×4096×4096`) | **OpenCL** (`Mali-G710`) | **145–155 ms · 55–59 GFLOPS** | — |
 | **End-to-End T2I `320×320` (App, 2 steps)** | **Auto → Vulkan + Qwen3-VL-4B (`proj_4b_to_8b.bin`)** | **74.7 s** (TE 11.0 s + Prefix 5.5 s + Step1 27.9 s + Step2 29.8 s + VAE 0.4 s) | **3.56 GiB (0 OOM!)** |
-| **End-to-End I2I Edit `1280×736` 720p HD (App, 4 consecutive jobs)** | **Auto → Vulkan + Qwen3-VL-4B (768×448 cond → 1280×736 out)** | **21.6 – 23.0 min / image** (2 × ~575 s DiT + 1.0 s VAE) | **3.72 GiB Peak (0 OOM!)** |
+| **End-to-End I2I Edit `1280×736` (W4A16)** | **Auto → Vulkan W4A16 + Qwen3-VL-4B** | **21.6 – 23.0 min / image** (2 × ~575 s DiT + 1.0 s VAE) | **3.72 GiB Peak (0 OOM!)** |
+| **End-to-End I2I Edit `1280×736` (W4A8)** | **Auto → Vulkan 1.3 W4A8 `OpSDot` + Qwen3-VL-4B** | **14.5 – 16.6 min / image** (**1.37×–1.49× faster**, PSNR **26.5–34.3 dB**, Cos **0.996–0.9995**) | **3.66 GiB Peak (0 OOM!)** |
 
 <p>
-<img src="docs/screenshots/pixel7_bench.png" width="24%"/>
-<img src="docs/screenshots/pixel7_queue_done.png" width="24%"/>
-<img src="docs/screenshots/pixel7_720p_edits_queue.png" width="24%"/>
+<img src="docs/screenshots/pixel7/tab1_models.png" width="19%"/>
+<img src="docs/screenshots/pixel7/tab2_t2i.png" width="19%"/>
+<img src="docs/screenshots/pixel7/tab3_i2i.png" width="19%"/>
+<img src="docs/screenshots/pixel7/tab4_history.png" width="19%"/>
+<img src="docs/screenshots/pixel7/tab4_preview.png" width="19%"/>
 </p>
 
 **Google Pixel 7 (8 GB RAM) On-Device `1280×736` (720p HD) Image Editing Showcase (4 Consecutive Edits, 2 Steps, 0 OOM):**
 
 <p><img src="docs/pixel7_720p_edit_showcase.jpg" width="96%"/></p>
+
+**Vulkan W4A16 vs Vulkan 1.3 W4A8 (`OpSDot`) Quality & Speed A/B Comparison (`1280×736`, Same Seed):**
+
+<p><img src="docs/pixel7_w4a16_vs_w4a8.jpg" width="96%"/></p>
 
 **Also in this repo:** a distilled [Tiny VAE](docs/TINY_VAE.md) (default — ~200x faster decode, near-identical
 output), [multi-reference editing](docs/MULTI_REF.md) (up to 2 images), and a [Download tab](#quick-start-demo-app)

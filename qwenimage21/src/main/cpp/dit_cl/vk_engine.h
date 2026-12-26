@@ -93,6 +93,7 @@ private:
 
     VkPipe p_gemm_q4_{}, p_gemm_q8_{}, p_gemm_fp16_{}, p_ln_mod_{}, p_rms_rope_{};
     VkPipe p_flash_attn_{}, p_res_gate_{}, p_swiglu_{}, p_rms_f32_f16_{}, p_gelu_{};
+    VkPipe p_quant_x_q8_{}, p_gemm_q4_w4a8_{};
 
     VkBufferObj buf_img_in_w_{}, buf_proj_out_w_{};
     VkBufferObj buf_scale1_{}, buf_gate1_{}, buf_scale2_{}, buf_gate2_{}, buf_scale_out_{}, buf_dummy_kv_{};
@@ -111,6 +112,7 @@ private:
     int max_M_ = 0;
     VkBufferObj buf_h_{}, buf_xnorm_{}, buf_q_{}, buf_k_{}, buf_v_{};
     VkBufferObj buf_attn_{}, buf_proj_{}, buf_lora_tmp_{}, buf_mlp_gu_{}, buf_mlp_act_{};
+    VkBufferObj buf_xq_{}, buf_xm_{};
 };
 
 }  // namespace qi21

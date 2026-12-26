@@ -56,15 +56,18 @@ bool VkEnv::init(bool verbose) {
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "libQwenImage21";
     app.applicationVersion = 1;
-    app.apiVersion = VK_API_VERSION_1_1;
+    app.apiVersion = VK_API_VERSION_1_3;
 
     VkInstanceCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     ici.pApplicationInfo = &app;
 
     if (api.vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS) {
-        fprintf(stderr, "[VkEnv] vkCreateInstance failed\n");
-        return false;
+        app.apiVersion = VK_API_VERSION_1_1;
+        if (api.vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS) {
+            fprintf(stderr, "[VkEnv] vkCreateInstance failed\n");
+            return false;
+        }
     }
 
     auto& a = api;
@@ -132,6 +135,22 @@ bool VkEnv::init(bool verbose) {
     device_name = props.deviceName;
     api.vkGetPhysicalDeviceMemoryProperties(phys, &mem_props);
 
+    // Check Vulkan 1.3 hardware 4x8-bit integer dot product (W4A8 OpSDot)
+    has_int_dot_product = false;
+    if (props.apiVersion >= VK_API_VERSION_1_3) {
+        auto fnProps2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            api.vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
+        if (fnProps2) {
+            VkPhysicalDeviceVulkan13Properties p13{};
+            p13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
+            VkPhysicalDeviceProperties2 p2{};
+            p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            p2.pNext = &p13;
+            fnProps2(phys, &p2);
+            has_int_dot_product = (p13.integerDotProduct4x8BitPackedSignedAccelerated == VK_TRUE);
+        }
+    }
+
     uint32_t nqf = 0;
     api.vkGetPhysicalDeviceQueueFamilyProperties(phys, &nqf, nullptr);
     std::vector<VkQueueFamilyProperties> qfs(nqf);
@@ -164,6 +183,13 @@ bool VkEnv::init(bool verbose) {
     f16a.shaderFloat16 = VK_TRUE;
     f16s.pNext = &f16a;
 
+    VkPhysicalDeviceVulkan13Features f13{};
+    f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    f13.shaderIntegerDotProduct = VK_TRUE;
+    if (has_int_dot_product) {
+        f16a.pNext = &f13;
+    }
+
     const char* dev_exts[] = {
         "VK_KHR_16bit_storage",
         "VK_KHR_shader_float16_int8",
@@ -174,12 +200,17 @@ bool VkEnv::init(bool verbose) {
     dci.pNext = &f16s;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = 2;
+    dci.enabledExtensionCount = has_int_dot_product ? 0 : 2;
     dci.ppEnabledExtensionNames = dev_exts;
 
     if (api.vkCreateDevice(phys, &dci, nullptr, &device) != VK_SUCCESS) {
-        fprintf(stderr, "[VkEnv] vkCreateDevice (with fp16 exts) failed\n");
-        return false;
+        has_int_dot_product = false;
+        f16a.pNext = nullptr;
+        dci.enabledExtensionCount = 2;
+        if (api.vkCreateDevice(phys, &dci, nullptr, &device) != VK_SUCCESS) {
+            fprintf(stderr, "[VkEnv] vkCreateDevice failed\n");
+            return false;
+        }
     }
     api.vkGetDeviceQueue(device, queue_family, 0, &queue);
 

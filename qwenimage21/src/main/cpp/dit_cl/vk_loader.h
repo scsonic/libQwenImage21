@@ -91,6 +91,7 @@ struct VkEnv {
     VkFence fence = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties mem_props{};
     std::string device_name;
+    bool has_int_dot_product = false;
 
     bool init(bool verbose = true);
     void destroy();
