@@ -82,6 +82,7 @@ public final class JobQueueManager {
     public void setListener(Listener l) {
         synchronized (lock) {
             this.listener = l;
+            maybeStartWorkerLocked();
         }
     }
 

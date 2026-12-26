@@ -340,10 +340,14 @@ bool runStreamingDmd2EditImpl(Handle* handle, const std::string& qi21Path, const
         int srcH = src->getInfo()->dim[0], srcW = src->getInfo()->dim[1];
         double ar = (double)srcW / srcH;
         double area = (double)outW * outH * refAreaScale;
+        // Cap reference conditioning area to ~768x448 so 720p/1080p edits stay fast
+        // and OOM-safe on 8 GB Android devices while generating full-resolution output.
+        constexpr double kMaxRefArea = 768.0 * 448.0;
+        if (area > kMaxRefArea) area = kMaxRefArea;
         double fw = std::sqrt(area * ar);
         int rw = std::max(64, (int)std::lround(fw / 32.0) * 32);
         int rh = std::max(64, (int)std::lround(fw / ar / 32.0) * 32);
-        if (paths.size() == 1 && reqW > 0 && reqH > 0) { rw = outW; rh = outH; }
+        if (paths.size() == 1 && reqW > 0 && reqH > 0 && (double)outW * outH <= kMaxRefArea) { rw = outW; rh = outH; }
         auto bgr = resize(src, {rw, rh}, 0, 0, INTER_CUBIC);
         bgr.fix(MNN::Express::VARP::CONSTANT);
         auto rgb = cvtColor(bgr, COLOR_BGR2RGB);

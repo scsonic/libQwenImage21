@@ -120,11 +120,17 @@ The engine automatically detects **Qualcomm vs non-Qualcomm** SoCs (`Auto` backe
 | GEMM W4A16 (`256×4096×4096`) | **CPU** (ARM64 NEON FP16, 8 threads) | **117–140 ms · 61–73 GFLOPS** (`cos=1.00000`, **2.8× faster** than scalar) | — |
 | GEMM W4A16 (`256×4096×4096`) | **OpenCL** (`Mali-G710`) | **145–155 ms · 55–59 GFLOPS** | — |
 | **End-to-End T2I `320×320` (App, 2 steps)** | **Auto → Vulkan + Qwen3-VL-4B (`proj_4b_to_8b.bin`)** | **74.7 s** (TE 11.0 s + Prefix 5.5 s + Step1 27.9 s + Step2 29.8 s + VAE 0.4 s) | **3.56 GiB (0 OOM!)** |
+| **End-to-End I2I Edit `1280×736` 720p HD (App, 4 consecutive jobs)** | **Auto → Vulkan + Qwen3-VL-4B (768×448 cond → 1280×736 out)** | **21.6 – 23.0 min / image** (2 × ~575 s DiT + 1.0 s VAE) | **3.72 GiB Peak (0 OOM!)** |
 
 <p>
-<img src="docs/screenshots/pixel7_bench.png" width="30%"/>
-<img src="docs/screenshots/pixel7_queue_done.png" width="30%"/>
+<img src="docs/screenshots/pixel7_bench.png" width="24%"/>
+<img src="docs/screenshots/pixel7_queue_done.png" width="24%"/>
+<img src="docs/screenshots/pixel7_720p_edits_queue.png" width="24%"/>
 </p>
+
+**Google Pixel 7 (8 GB RAM) On-Device `1280×736` (720p HD) Image Editing Showcase (4 Consecutive Edits, 2 Steps, 0 OOM):**
+
+<p><img src="docs/pixel7_720p_edit_showcase.jpg" width="96%"/></p>
 
 **Also in this repo:** a distilled [Tiny VAE](docs/TINY_VAE.md) (default — ~200x faster decode, near-identical
 output), [multi-reference editing](docs/MULTI_REF.md) (up to 2 images), and a [Download tab](#quick-start-demo-app)
