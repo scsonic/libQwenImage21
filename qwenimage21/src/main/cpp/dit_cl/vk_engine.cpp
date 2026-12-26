@@ -85,10 +85,12 @@ bool VkQi21Engine::buildPipelines() {
               vk_.createPipe(kSpv_rmsnorm_f32_f16, kSpv_rmsnorm_f32_f16_size, 3, 12, p_rms_f32_f16_) &&
               vk_.createPipe(kSpv_gelu, kSpv_gelu_size, 1, 4, p_gelu_);
     if (ok && vk_.has_int_dot_product) {
-        if (!vk_.createPipe(kSpv_quant_x_q8, kSpv_quant_x_q8_size, 3, 8, p_quant_x_q8_) ||
-            !vk_.createPipe(kSpv_gemm_q4_w4a8, kSpv_gemm_q4_w4a8_size, 5, 20, p_gemm_q4_w4a8_)) {
+        if (!vk_.createPipe(kSpv_quant_x_q8, kSpv_quant_x_q8_size, 3, 12, p_quant_x_q8_) ||
+            !vk_.createPipe(kSpv_gemm_q4_w4a8, kSpv_gemm_q4_w4a8_size, 5, 20, p_gemm_q4_w4a8_) ||
+            !vk_.createPipe(kSpv_gemm_q8_w8a8, kSpv_gemm_q8_w8a8_size, 5, 20, p_gemm_q8_w8a8_)) {
             vk_.destroyPipe(p_quant_x_q8_);
             vk_.destroyPipe(p_gemm_q4_w4a8_);
+            vk_.destroyPipe(p_gemm_q8_w8a8_);
         }
     }
     return ok;
@@ -190,7 +192,7 @@ void VkQi21Engine::unload() {
         vk_.destroyBuffer(buf_scale2_); vk_.destroyBuffer(buf_gate2_);
         vk_.destroyBuffer(buf_scale_out_); vk_.destroyBuffer(buf_dummy_kv_);
         vk_.destroyPipe(p_gemm_q4_); vk_.destroyPipe(p_gemm_q8_); vk_.destroyPipe(p_gemm_fp16_);
-        vk_.destroyPipe(p_quant_x_q8_); vk_.destroyPipe(p_gemm_q4_w4a8_);
+        vk_.destroyPipe(p_quant_x_q8_); vk_.destroyPipe(p_gemm_q4_w4a8_); vk_.destroyPipe(p_gemm_q8_w8a8_);
         vk_.destroyPipe(p_ln_mod_); vk_.destroyPipe(p_rms_rope_); vk_.destroyPipe(p_flash_attn_);
         vk_.destroyPipe(p_res_gate_); vk_.destroyPipe(p_swiglu_);
         vk_.destroyPipe(p_rms_f32_f16_); vk_.destroyPipe(p_gelu_);
@@ -311,13 +313,14 @@ void VkQi21Engine::ringEnd() {
 void VkQi21Engine::cmdQLinear(const VkBufferObj& X, const VkBufferObj& blob, uint64_t q_off, uint64_t sm_off,
                               const VkBufferObj& Y, int M, int N, int K) {
     bool is_q8 = (hdr_.version == kFormatVersionQ8);
-    if (!is_q8 && p_gemm_q4_w4a8_.pipeline != VK_NULL_HANDLE && buf_xq_.buffer != VK_NULL_HANDLE) {
-        // Vulkan 1.3 hardware W4A8 (OpSDot dp4a): quantize X per-32-element block -> INT8, then OpSDot GEMM (~1.48x faster)
+    const VkPipe& sdot_pipe = is_q8 ? p_gemm_q8_w8a8_ : p_gemm_q4_w4a8_;
+    if (sdot_pipe.pipeline != VK_NULL_HANDLE && buf_xq_.buffer != VK_NULL_HANDLE) {
+        // Vulkan 1.3 hardware W4A8 / W8A8 (OpSDot dp4a): quantize X per-32-element block -> INT8, then OpSDot GEMM
         {
             VkBuffer qbufs[3] = {X.buffer, buf_xq_.buffer, buf_xm_.buffer};
             VkDeviceSize qszs[3] = {X.size, buf_xq_.size, buf_xm_.size};
             VkDescriptorSet qds = vk_.bindBuffers(p_quant_x_q8_, qbufs, qszs);
-            struct QPC { int M, K; } qpc{M, K};
+            struct QPC { int M, K, mode; } qpc{M, K, is_q8 ? 1 : 0};
             vk_.api.vkCmdBindPipeline(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p_quant_x_q8_.pipeline);
             vk_.api.vkCmdBindDescriptorSets(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p_quant_x_q8_.layout, 0, 1, &qds, 0, nullptr);
             vk_.api.vkCmdPushConstants(vk_.cmd, p_quant_x_q8_.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(qpc), &qpc);
@@ -326,11 +329,11 @@ void VkQi21Engine::cmdQLinear(const VkBufferObj& X, const VkBufferObj& blob, uin
         }
         VkBuffer bufs[5] = {buf_xq_.buffer, buf_xm_.buffer, blob.buffer, blob.buffer, Y.buffer};
         VkDeviceSize szs[5] = {buf_xq_.size, buf_xm_.size, blob.size, blob.size, Y.size};
-        VkDescriptorSet ds = vk_.bindBuffers(p_gemm_q4_w4a8_, bufs, szs);
+        VkDescriptorSet ds = vk_.bindBuffers(sdot_pipe, bufs, szs);
         struct PC { int M, N, K; uint32_t q_off, sm_off; } pc{M, N, K, (uint32_t)(q_off >> 4), (uint32_t)(sm_off >> 2)};
-        vk_.api.vkCmdBindPipeline(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p_gemm_q4_w4a8_.pipeline);
-        vk_.api.vkCmdBindDescriptorSets(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p_gemm_q4_w4a8_.layout, 0, 1, &ds, 0, nullptr);
-        vk_.api.vkCmdPushConstants(vk_.cmd, p_gemm_q4_w4a8_.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        vk_.api.vkCmdBindPipeline(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sdot_pipe.pipeline);
+        vk_.api.vkCmdBindDescriptorSets(vk_.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sdot_pipe.layout, 0, 1, &ds, 0, nullptr);
+        vk_.api.vkCmdPushConstants(vk_.cmd, sdot_pipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vk_.api.vkCmdDispatch(vk_.cmd, ceilDivU32((uint32_t)N, 32), ceilDivU32((uint32_t)M, 8), 1);
         vk_.barrierCompute();
         return;

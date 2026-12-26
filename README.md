@@ -117,7 +117,8 @@ The engine automatically detects **Qualcomm vs non-Qualcomm** SoCs (`Auto` backe
 | Benchmark / Mode | Backend | Result | Peak RAM |
 |---|---|---|---:|
 | GEMM W4A16 (`256×4096×4096`) | **Vulkan Compute** (tuned shared-mem `4×1`) | **39.3 ms · 218.8 GFLOPS** (`cos=0.99999`, **5.6× faster** than unoptimized Vulkan) | — |
-| GEMM **W4A8** (`1024×4096×4096`) | **Vulkan 1.3 `OpSDot` (`dp4a`)** (per-32 dynamic INT8) | **104.6 ms · 328.6 GFLOPS** (`cos=0.99997` vs W4A16, **1.46×–1.49× faster**) | — |
+| GEMM **W4A8** (`1024×4096×4096`, Q4) | **Vulkan 1.3 `OpSDot` (`dp4a`)** (default · per-32 INT8) | **104.6 ms · 328.6 GFLOPS** (`cos=0.99997` vs W4A16, **1.46×–1.49× faster**) | — |
+| GEMM **W8A8** (`1024×4096×4096`, Q8) | **Vulkan 1.3 `OpSDot` (`dp4a`)** (default · per-32 INT8) | **126.0 ms · 272.7 GFLOPS** (`cos=0.99999` vs W8A16, **16.57× faster** than W8A16!) | — |
 | GEMM W4A16 (`256×4096×4096`) | **CPU** (ARM64 NEON FP16, 8 threads) | **117–140 ms · 61–73 GFLOPS** (`cos=1.00000`, **2.8× faster** than scalar) | — |
 | GEMM W4A16 (`256×4096×4096`) | **OpenCL** (`Mali-G710`) | **145–155 ms · 55–59 GFLOPS** | — |
 | **End-to-End T2I `320×320` (App, 2 steps)** | **Auto → Vulkan + Qwen3-VL-4B (`proj_4b_to_8b.bin`)** | **74.7 s** (TE 11.0 s + Prefix 5.5 s + Step1 27.9 s + Step2 29.8 s + VAE 0.4 s) | **3.56 GiB (0 OOM!)** |
