@@ -16,6 +16,12 @@ Prebuilt APK/AAR: **[Releases](https://github.com/scsonic/libQwenImage21/release
 
 ### On-Device DMD2 2-step Showcase (Snapdragon 8 Gen 2, OpenCL Layer Streaming)
 
+**10 Smartphone-Ratio On-Device Demos (`512×512` to `544×1152` 9:19 & `576×1024` 9:16, 2 Steps, 0 OOM):**
+
+<p><img src="docs/demo_mobile_10_showcase.jpg" width="98%"/></p>
+
+*All 10 renders generated fully on-device on QCS8550 (Adreno 740 OpenCL + Qwen3-VL-8B + `.asft` Q4): #1 Taipei Rainy Alley (`576×1024`, 255 s) · #2 Kyoto Portrait (`576×1024`, 252 s) · #3 I2I Autumn Coat Edit (`576×1024`, 470 s) · #4 Cyberpunk `"QWEN 2.1"` (`544×1152` 9:19, 270 s) · #5 Tonkotsu Ramen (`576×1024`, 251 s) · #6 Dolomites Alpine Lake (`576×1024`, 250 s) · #7 Shiba Inu Café (`608×928` 2:3, 238 s) · #8 Anime Mecha (`640×864` 3:4, 232 s) · #9 Titanium Watch Macro (`512×896`, 186 s) · #10 Matcha Latte & Cake (`512×512`, 107 s).*
+
 **Native High-Resolution 16:9 & 1 MP Renders (2 steps, 0 OOM on phone):**
 
 <p>
