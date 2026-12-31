@@ -7,11 +7,11 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.scsonic.qwenimage21.demo'
+        applicationId 'com.scsonic.qwenimage21'
         minSdk 26
         targetSdk 35
         versionCode 1
-        versionName '0.1'
+        versionName '1.0.0'
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -27,12 +27,26 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            def relStore = file(System.getProperty('user.home') + '/Documents/qwenimage21-release.jks')
+            if (relStore.exists()) {
+                storeFile relStore
+                storePassword System.getenv('QI21_STORE_PASS') ?: 'qwenimage21play'
+                keyAlias System.getenv('QI21_KEY_ALIAS') ?: 'qwenimage21'
+                keyPassword System.getenv('QI21_KEY_PASS') ?: 'qwenimage21play'
+            } else {
+                storeFile file('../qwenimage21-debug.keystore')
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
         }
     }
 
