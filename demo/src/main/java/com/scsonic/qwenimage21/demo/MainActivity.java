@@ -54,7 +54,9 @@ import java.util.Random;
  *   4. Queue           (Persistent history: Running / Queued / Done + elapsed time / Error + Retry w/ Random Seed, Pause/Resume)
  */
 public final class MainActivity extends Activity {
+    private static final String URL_QWEN_HF = "https://huggingface.co/Qwen/Qwen-Image-2.1";
     private static final String URL_DMD2_HF = "https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps";
+    private static final String URL_ASFT_HF = "https://huggingface.co/evankuo/ASFT";
     private static final String URL_GITHUB = "https://github.com/scsonic/libQwenImage21";
     private static final int REQ_PICK_REFS = 1001;
     private static final int REQ_SAVE_IMAGE = 1002;
@@ -332,7 +334,9 @@ public final class MainActivity extends Activity {
     // ------------------------------------------------------------------ TAB 1: About & Models
 
     private void setupAboutTab() {
+        findViewById(R.id.btn_link_qwen_hf).setOnClickListener(v -> openUrl(URL_QWEN_HF));
         findViewById(R.id.btn_link_hf).setOnClickListener(v -> openUrl(URL_DMD2_HF));
+        findViewById(R.id.btn_link_asft_hf).setOnClickListener(v -> openUrl(URL_ASFT_HF));
         findViewById(R.id.btn_link_github).setOnClickListener(v -> openUrl(URL_GITHUB));
         findViewById(R.id.btn_refresh_models).setOnClickListener(v -> {
             refreshModelStatus();

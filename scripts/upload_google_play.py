@@ -8,7 +8,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 from googleapiclient.errors import HttpError
 
-SHORT_DESC = "Offline 2-step AI image generator & editor powered by Vulkan W4A8 & OpenCL."
+SHORT_DESC = "Offline 2-step Qwen-Image-2.1 AI studio on-device via Vulkan W4A8 & OpenCL."
 
 FULL_DESC = """Run Qwen-Image-2.1 completely offline on your Android phone — no cloud servers, no subscriptions, and full privacy.
 
@@ -21,16 +21,24 @@ Key Features:
 • Built-in Model Manager: One-tap resumable, SHA-256 verified downloads from Hugging Face (choose 4-bit Q4 or 8-bit Q8 DiT, and Qwen3-VL-8B or lightweight Qwen3-VL-4B text encoder).
 • Persistent History & Export: Track active jobs, view exact processing times, save results directly to your Gallery or custom folders, and tap Re-run to reload any previous prompt, seed, size, and reference images back into the editor.
 
+Model Sources & Open-Source Attribution:
+This app is an independent open-source on-device Android runtime and demo client. All underlying AI models originate from their respective authors on Hugging Face:
+• Original Base Model — Qwen-Image-2.1 (Alibaba Qwen Team): https://huggingface.co/Qwen/Qwen-Image-2.1
+• DMD2 2-Step Distillation LoRA: https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps
+• ASFT Streaming Weights (.asft): https://huggingface.co/evankuo/ASFT
+• Text Encoder & Tiny VAE (MNN): https://huggingface.co/evankuo/Qwen-Image-2.1-MNN
+• Open-Source Android App & C++ Engine (GitHub): https://github.com/scsonic/libQwenImage21
+
 Requirements:
 • arm64-v8a Android 8.0+ device
-• 8 GB+ RAM recommended (with Q4 DiT + Qwen3-VL-4B)
+• 8 GB+ RAM recommended (with Q4 .asft DiT + Qwen3-VL-4B)
 • ~7.5 GB free storage for model weights (downloaded on first launch)
 """
 
 RELEASE_NOTES = (
-    "Initial release (v1.0.0): On-device Qwen-Image-2.1 DMD2 2-step Text-to-Image & "
-    "Image-to-Image editor with unified .asft layer-by-layer streaming, Vulkan 1.3 W4A8/W8A8 "
-    "(OpSDot), OpenCL, Qualcomm NPU & CPU backends, built-in model downloader, and History export."
+    "v1.0.2: Added full upstream model attribution links (Qwen-Image-2.1 Hugging Face, "
+    "DMD2 2-Step HF, ASFT HF, and GitHub) in app and store listing, plus uses-native-library "
+    "declarations for Pixel/Snapdragon OpenCL and Hexagon NPU."
 )
 
 

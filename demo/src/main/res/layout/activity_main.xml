@@ -91,7 +91,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="2dp"
-                        android:text="Runs Qwen-Image-2.1 distilled with DMD2 (Distribution Matching Distillation) in just 2 denoising steps using a native C++17 OpenCL / Vulkan / NPU / CPU layer-by-layer streaming engine (~745 MiB DiT peak RAM, unified .asft format across all backends)."
+                        android:text="Independent open-source on-device Android runtime for Qwen-Image-2.1 (by Alibaba Qwen Team on Hugging Face) distilled with DMD2 in 2 steps using unified .asft layer-by-layer streaming (~745 MiB DiT peak RAM)."
                         android:textColor="#4B5563"
                         android:textSize="13sp" />
 
@@ -102,28 +102,59 @@
                         android:orientation="horizontal">
 
                         <Button
-                            android:id="@+id/btn_link_hf"
+                            android:id="@+id/btn_link_qwen_hf"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
+                            android:layout_height="38dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:backgroundTint="#2563EB"
-                            android:text="DMD2 Hugging Face"
+                            android:backgroundTint="#0F766E"
+                            android:text="Qwen-Image-2.1 (HF)"
                             android:textAllCaps="false"
                             android:textColor="#FFFFFF"
-                            android:textSize="12sp" />
+                            android:textSize="11sp" />
+
+                        <Button
+                            android:id="@+id/btn_link_hf"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#2563EB"
+                            android:text="DMD2 2-Step (HF)"
+                            android:textAllCaps="false"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_link_asft_hf"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#7C3AED"
+                            android:text="HF · ASFT Models"
+                            android:textAllCaps="false"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btn_link_github"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
+                            android:layout_height="38dp"
                             android:layout_marginStart="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1F2937"
                             android:text="GitHub · libQwenImage21"
                             android:textAllCaps="false"
                             android:textColor="#FFFFFF"
-                            android:textSize="12sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
                 </LinearLayout>
 
