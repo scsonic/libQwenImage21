@@ -106,8 +106,13 @@ def load_lora(path: str):
         for k in f.keys():
             tensors[k] = f.get_tensor(k).float().numpy()
     cfg = json.loads(meta.get("lora_adapter_metadata", "{}"))
-    r = int(cfg.get("transformer.r", 32))
-    alpha = float(cfg.get("transformer.lora_alpha", 32))
+    inferred_r = None
+    for k, v in tensors.items():
+        if k.endswith(".lora.down.weight") or k.endswith(".lora_A.weight"):
+            inferred_r = int(v.shape[0])
+            break
+    r = int(cfg.get("transformer.r", inferred_r or 32))
+    alpha = float(cfg.get("transformer.lora_alpha", r))
     scale = alpha / r if r else 1.0
     return tensors, r, scale
 
@@ -225,7 +230,23 @@ def convert(gguf_path: str, lora_path: str, out_path: str, quant: str = "q4", la
             lbuf[layer_offsets[1]:layer_offsets[1] + nk.nbytes] = nk.tobytes()
             for suffix, oc, ic, idx in q_specs:
                 t = gt[f"transformer_blocks.{i}.{suffix}"]
-                qp, sm = q8_0_to_gpu_soa(t, oc, ic) if is_q8 else q4k_to_gpu_soa(t.data, oc, ic)
+                if is_q8:
+                    qp, sm = q8_0_to_gpu_soa(t, oc, ic)
+                elif t.tensor_type == gguf.GGMLQuantizationType.Q4_K:
+                    qp, sm = q4k_to_gpu_soa(t.data, oc, ic)
+                else:
+                    # Fallback for Q4_K_M mixed tensors (e.g. Q5_K/Q6_K/F16): dequantize then Q4 group-32 pack
+                    w = gguf.dequantize(t.data, t.tensor_type).astype(np.float32).reshape(oc, ic // 32, 32)
+                    wmin = np.min(w, axis=-1)
+                    wmax = np.max(w, axis=-1)
+                    sc = np.maximum((wmax - wmin) / 15.0, 1e-8)
+                    mn = -wmin
+                    q = np.clip(np.round((w + mn[..., None]) / sc[..., None]), 0, 15).astype(np.uint8)
+                    q_lo = q[..., 0::2]
+                    q_hi = q[..., 1::2]
+                    packed = (q_lo | (q_hi << 4)).astype(np.uint8)  # [oc, kb, 16]
+                    qp = np.ascontiguousarray(packed.transpose(1, 0, 2), dtype=np.uint8)
+                    sm = np.ascontiguousarray(np.stack([sc.T, mn.T], axis=-1).astype(np.float16))
                 lbuf[layer_offsets[idx]:layer_offsets[idx] + qp.nbytes] = qp.tobytes()
                 lbuf[layer_offsets[idx + 1]:layer_offsets[idx + 1] + sm.nbytes] = sm.tobytes()
             for proj, idx in lora_specs:
@@ -243,7 +264,7 @@ def main():
     ap = argparse.ArgumentParser(description="Convert Qwen-Image-2.1 GGUF (Q4_K / Q8_0) + DMD2 LoRA to .asft")
     ap.add_argument("--gguf", required=True)
     ap.add_argument("--lora", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", "--output", dest="out", required=True)
     ap.add_argument("--quant", choices=["q4", "q8"], default="q4")
     ap.add_argument("--layers", type=int, default=32)
     args = ap.parse_args()

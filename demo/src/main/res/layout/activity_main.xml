@@ -237,6 +237,16 @@
                             android:textSize="12sp" />
                     </RadioGroup>
 
+                    <CheckBox
+                        android:id="@+id/cb_liteca"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Enable LiteCa Feature Caching (Faster · Low-RAM · ICLR '27)"
+                        android:textColor="#1F2937"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
                     <Button
                         android:id="@+id/btn_run_benchmark"
                         android:layout_width="match_parent"
@@ -338,12 +348,12 @@
                             android:textSize="12sp" />
                     </RadioGroup>
 
-                    <!-- Category 2: DiT DMD2 2-Step (choose one) -->
+                    <!-- Category 2: DiT Model (choose one) -->
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="2. DiT DMD2 2-Step (.asft · Unified OpenCL / Vulkan / NPU / CPU · Choose One)"
+                        android:text="2. DiT Model (.asft · Unified OpenCL / Vulkan / NPU / CPU · Choose One)"
                         android:textColor="#1F2937"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -359,7 +369,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:checked="true"
-                            android:text="4-bit Q4 (qwen-image-2.1-dmd2-2step-q4.asft · 4.4 GB)"
+                            android:text="DMD2 2-Step · 4-bit Q4 (qwen-image-2.1-dmd2-2step-q4.asft · 4.4 GB)"
                             android:textColor="#111827"
                             android:textSize="12sp" />
 
@@ -367,7 +377,15 @@
                             android:id="@+id/rb_dit_q8"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="8-bit Q8 (qwen-image-2.1-dmd2-2step-q8.asft · 7.6 GB)"
+                            android:text="DMD2 2-Step · 8-bit Q8 (qwen-image-2.1-dmd2-2step-q8.asft · 7.6 GB)"
+                            android:textColor="#111827"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rb_dit_4step"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Lightning 4-Step · 4-bit Q4 (qwen-image-2.1-lightning-4step-q4.asft · 4.3 GB)"
                             android:textColor="#111827"
                             android:textSize="12sp" />
                     </RadioGroup>
@@ -629,13 +647,22 @@
                                 android:textSize="12sp" />
                         </LinearLayout>
 
+                        <CheckBox
+                            android:id="@+id/t2i_cb_liteca"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="LiteCa Acceleration (Feature Caching · Faster)"
+                            android:textColor="#1F2937"
+                            android:textSize="12sp" />
+
                         <Button
                             android:id="@+id/btn_t2i_enqueue"
                             android:layout_width="match_parent"
                             android:layout_height="48dp"
-                            android:layout_marginTop="16dp"
+                            android:layout_marginTop="10dp"
                             android:backgroundTint="#2563EB"
-                            android:text="Add to Queue (2 Steps)"
+                            android:text="Add to Queue"
                             android:textAllCaps="false"
                             android:textColor="#FFFFFF"
                             android:textSize="15sp"
@@ -936,13 +963,22 @@
                                 android:textSize="12sp" />
                         </LinearLayout>
 
+                        <CheckBox
+                            android:id="@+id/i2i_cb_liteca"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="LiteCa Acceleration (Feature Caching · Faster)"
+                            android:textColor="#1F2937"
+                            android:textSize="12sp" />
+
                         <Button
                             android:id="@+id/btn_i2i_enqueue"
                             android:layout_width="match_parent"
                             android:layout_height="48dp"
-                            android:layout_marginTop="16dp"
+                            android:layout_marginTop="10dp"
                             android:backgroundTint="#2563EB"
-                            android:text="Add Edit Job to Queue (2 Steps)"
+                            android:text="Add Edit Job to Queue"
                             android:textAllCaps="false"
                             android:textColor="#FFFFFF"
                             android:textSize="15sp"

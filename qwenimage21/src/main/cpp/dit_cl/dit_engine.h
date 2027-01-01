@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cl_loader.h"
+#include "liteca_cache.h"
 #include "qi21_format.h"
 #include "ring_streamer.h"
 
@@ -56,7 +57,18 @@ public:
                  int P,
                  std::vector<float>& velocity_fp32,
                  StepTimings* timings = nullptr,
-                 int override_layers = 0);
+                 int override_layers = 0,
+                 LiteCaTailCache* tail_cache = nullptr);
+
+    // Multi-step Euler flow matching (2-step DMD2 or 4-step Lightning) with optional LiteCa caching.
+    bool denoiseSteps(const float* noise_fp32, int N,
+                      const float* rope_cos_target, const float* rope_sin_target,
+                      const std::vector<std::vector<uint16_t>>& prefix_k,
+                      const std::vector<std::vector<uint16_t>>& prefix_v,
+                      int P, int num_steps, bool use_liteca,
+                      std::vector<float>& out_latents_fp32,
+                      std::function<void(int, double)> step_cb = nullptr,
+                      int override_layers = 0);
 
     // Full 2-step DMD2 denoising loop: fixed sigmas = [1.0, 0.5, 0.0], true_cfg_scale = 1.0.
     bool denoise2Step(const float* noise_fp32, int N,

@@ -62,11 +62,20 @@ public final class JobQueueManager {
     private volatile int backendMode = QwenImage21.BACKEND_AUTO;
     private volatile boolean useDitQ8 = false;
     private volatile boolean useTextEncoder4B = false;
+    private volatile boolean useDit4Step = false;
+    private volatile boolean useLiteCa = false;
 
-    public void setStreamingConfig(int backendMode, boolean useDitQ8, boolean useTextEncoder4B) {
+    public void setStreamingConfig(int backendMode, boolean useDitQ8, boolean useTextEncoder4B,
+                                   boolean useDit4Step, boolean useLiteCa) {
         this.backendMode = backendMode;
         this.useDitQ8 = useDitQ8;
         this.useTextEncoder4B = useTextEncoder4B;
+        this.useDit4Step = useDit4Step;
+        this.useLiteCa = useLiteCa;
+    }
+
+    public void setStreamingConfig(int backendMode, boolean useDitQ8, boolean useTextEncoder4B) {
+        setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, false, false);
     }
 
     public JobQueueManager(Context context, File modelDir) {
@@ -250,7 +259,7 @@ public final class JobQueueManager {
             opts.threads = 4;
 
             try (QwenImage21 qi = new QwenImage21(modelDir, opts)) {
-                qi.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
+                qi.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, useDit4Step, useLiteCa);
                 QwenImage21.ProgressListener pl = p -> {
                     synchronized (lock) {
                         job.progress = p;

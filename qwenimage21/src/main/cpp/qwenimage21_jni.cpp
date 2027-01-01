@@ -36,6 +36,8 @@ struct Handle {
     int backendMode = 0;  // 0=AUTO, 1=CPU, 2=OPENCL, 3=VULKAN, 4=QNN_NPU
     bool useDitQ8 = false;
     bool useTextEncoder4B = false;
+    bool useDit4Step = false;
+    bool useLiteCa = false;
     std::unique_ptr<Diffusion> model;
     QwenImage21Diffusion* qwen = nullptr;  // same object, typed
     std::mutex mutex;
@@ -237,14 +239,16 @@ bool runStreamingDmd2T2IImpl(Handle* handle, const std::string& qi21Path, const 
     std::vector<float> noise((size_t)N * 64);
     generateGaussianNoise(noise, seed);
 
+    const int numSteps = (handle->useDit4Step && qi21Path.find("4step") != std::string::npos) ? 4 : 2;
     std::vector<float> latents;
-    bool ok = dit.denoise2Step(
+    bool ok = dit.denoiseSteps(
         noise.data(), N,
         cosTab.data() + (size_t)L * 64, sinTab.data() + (size_t)L * 64,
-        pk, pv, L, latents,
+        pk, pv, L, numSteps, handle->useLiteCa, latents,
         [&](int stepIdx, double ms) {
-            LOGI("Streaming DMD2 (backend=%d) step %d/2: %.1f ms", handle->backendMode, stepIdx + 1, ms);
-            if (cb) cb(stepIdx == 0 ? 60 : 90);
+            LOGI("Streaming DiT (backend=%d, liteca=%d) step %d/%d: %.1f ms",
+                 handle->backendMode, handle->useLiteCa ? 1 : 0, stepIdx + 1, numSteps, ms);
+            if (cb) cb(25 + (stepIdx + 1) * 65 / numSteps);
         });
     dit.unload();
     if (!ok) {
@@ -540,14 +544,16 @@ bool runStreamingDmd2EditImpl(Handle* handle, const std::string& qi21Path, const
 
     std::vector<float> noise((size_t)outN * 64);
     generateGaussianNoise(noise, seed);
+    const int numSteps = (handle->useDit4Step && qi21Path.find("4step") != std::string::npos) ? 4 : 2;
     std::vector<float> latents;
-    bool ok = dit.denoise2Step(
+    bool ok = dit.denoiseSteps(
         noise.data(), outN,
         cosTab.data() + (size_t)P * 64, sinTab.data() + (size_t)P * 64,
-        pk, pv, P, latents,
+        pk, pv, P, numSteps, handle->useLiteCa, latents,
         [&](int stepIdx, double ms) {
-            LOGI("Streaming DMD2 Edit (backend=%d) step %d/2: %.1f ms", handle->backendMode, stepIdx + 1, ms);
-            if (cb) cb(stepIdx == 0 ? 62 : 92);
+            LOGI("Streaming Edit (backend=%d, liteca=%d) step %d/%d: %.1f ms",
+                 handle->backendMode, handle->useLiteCa ? 1 : 0, stepIdx + 1, numSteps, ms);
+            if (cb) cb(30 + (stepIdx + 1) * 62 / numSteps);
         });
     dit.unload();
     if (!ok) { handle->error = "Streaming Edit denoise failed"; return false; }
@@ -604,13 +610,17 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeCreate(JNIEnv* env, jclass, jstri
 extern "C" JNIEXPORT void JNICALL
 Java_com_scsonic_qwenimage21_QwenImage21_nativeSetStreamingConfig(JNIEnv*, jclass, jlong ptr,
                                                                   jint backendMode, jboolean useDitQ8,
-                                                                  jboolean useTextEncoder4B) {
+                                                                  jboolean useTextEncoder4B,
+                                                                  jboolean useDit4Step,
+                                                                  jboolean useLiteCa) {
     auto handle = reinterpret_cast<Handle*>(ptr);
     if (!handle) return;
     std::lock_guard<std::mutex> lock(handle->mutex);
     handle->backendMode = (int)backendMode;
     handle->useDitQ8 = (useDitQ8 == JNI_TRUE);
     handle->useTextEncoder4B = (useTextEncoder4B == JNI_TRUE);
+    handle->useDit4Step = (useDit4Step == JNI_TRUE);
+    handle->useLiteCa = (useLiteCa == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -647,14 +657,20 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlo
         std::string img1 = toString(env, inputImage);
         std::string img2 = toString(env, inputImage2);
 
+        std::string q4s4Asft = handle->modelDir + "/qwen-image-2.1-lightning-4step-q4.asft";
         std::string q8Asft = handle->modelDir + "/qwen-image-2.1-dmd2-2step-q8.asft";
         std::string q4Asft = handle->modelDir + "/qwen-image-2.1-dmd2-2step-q4.asft";
         std::string q8Leg  = handle->modelDir + "/dit_dmd2_2step_q8.qi21";
         std::string q4Leg  = handle->modelDir + "/dit_dmd2_2step.qi21";
+        std::string q4s4Path = fileExists(q4s4Asft) ? q4s4Asft : "";
         std::string q8Path = fileExists(q8Asft) ? q8Asft : (fileExists(q8Leg) ? q8Leg : "");
         std::string q4Path = fileExists(q4Asft) ? q4Asft : (fileExists(q4Leg) ? q4Leg : "");
-        std::string qi21Path = (handle->useDitQ8 && !q8Path.empty()) ? q8Path
-                               : (!q4Path.empty() ? q4Path : q8Path);
+        std::string qi21Path;
+        if (handle->useDit4Step && !q4s4Path.empty()) qi21Path = q4s4Path;
+        else if (handle->useDitQ8 && !q8Path.empty()) qi21Path = q8Path;
+        else if (!q4Path.empty()) qi21Path = q4Path;
+        else if (!q4s4Path.empty()) qi21Path = q4s4Path;
+        else qi21Path = q8Path;
 
         if (!qi21Path.empty() && img2.empty()) {
             int mode = handle->backendMode;

@@ -450,6 +450,16 @@ bool QnnQi21Engine::runStep(const float* lat, int N, float sigma, const float* r
     return cpu_eng_.runStep(lat, N, sigma, rc, rs, pk, pv, P, vel, tm, ol);
 }
 
+bool QnnQi21Engine::denoiseSteps(const float* noise, int N, const float* rc, const float* rs,
+                                 const std::vector<std::vector<uint16_t>>& pk,
+                                 const std::vector<std::vector<uint16_t>>& pv, int P,
+                                 int num_steps, bool use_liteca,
+                                 std::vector<float>& out, std::function<void(int, double)> cb, int ol) {
+    if (active_ == ComputeBackend::OPENCL) return cl_eng_.denoiseSteps(noise, N, rc, rs, pk, pv, P, num_steps, use_liteca, out, cb, ol);
+    if (active_ == ComputeBackend::VULKAN) return vk_eng_.denoiseSteps(noise, N, rc, rs, pk, pv, P, num_steps, use_liteca, out, cb, ol);
+    return cpu_eng_.denoiseSteps(noise, N, rc, rs, pk, pv, P, num_steps, use_liteca, out, cb, ol);
+}
+
 bool QnnQi21Engine::denoise2Step(const float* noise, int N, const float* rc, const float* rs,
                                  const std::vector<std::vector<uint16_t>>& pk,
                                  const std::vector<std::vector<uint16_t>>& pv, int P,

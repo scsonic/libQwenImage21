@@ -653,7 +653,8 @@ bool Qi21Engine::runStep(const float* latents_fp32, int N, float sigma,
                          int P,
                          std::vector<float>& velocity_fp32,
                          StepTimings* timings,
-                         int override_layers) {
+                         int override_layers,
+                         LiteCaTailCache* tail_cache) {
     auto t0 = std::chrono::steady_clock::now();
     const int D = (int)hdr_.dim;
     const int H = (int)hdr_.heads;
@@ -690,8 +691,16 @@ bool Qi21Engine::runStep(const float* latents_fp32, int N, float sigma,
     // img_in: [N, 64] -> buf_h_ [N, 4096]
     runFp16Linear(b_lat, buf_img_in_w_, 0, buf_h_, N, D, C, false);
 
-    ring_.beginPass(nlayers);
-    for (int i = 0; i < nlayers; ++i) {
+    const int run_layers = (tail_cache && tail_cache->apply && tail_cache->split_layer < nlayers)
+                           ? tail_cache->split_layer : nlayers;
+    std::vector<uint16_t> h_split;
+
+    ring_.beginPass(run_layers);
+    for (int i = 0; i < run_layers; ++i) {
+        if (tail_cache && tail_cache->record && i == tail_cache->split_layer) {
+            h_split.resize((size_t)N * D);
+            env_.api.clEnqueueReadBuffer(env_.queue, buf_h_, CL_TRUE, 0, h_split.size() * 2, h_split.data(), 0, nullptr, nullptr);
+        }
         cl_mem blob = ring_.acquire(i);
         if (!blob) { ring_.endPass(); return false; }
 
@@ -806,6 +815,25 @@ bool Qi21Engine::runStep(const float* latents_fp32, int N, float sigma,
     }
     ring_.endPass();
 
+    if (tail_cache && tail_cache->record && !h_split.empty()) {
+        std::vector<uint16_t> h_end((size_t)N * D);
+        env_.api.clEnqueueReadBuffer(env_.queue, buf_h_, CL_TRUE, 0, h_end.size() * 2, h_end.data(), 0, nullptr, nullptr);
+        tail_cache->tail_residual_fp32.resize((size_t)N * D);
+        for (size_t k = 0; k < h_end.size(); ++k) {
+            tail_cache->tail_residual_fp32[k] = fp16ToFp32(h_end[k]) - fp16ToFp32(h_split[k]);
+        }
+        tail_cache->anchor_gate_norm = computeGateEnergy(g1, g2);
+    } else if (tail_cache && tail_cache->apply && tail_cache->tail_residual_fp32.size() == (size_t)N * D) {
+        std::vector<uint16_t> h_cur((size_t)N * D);
+        env_.api.clEnqueueReadBuffer(env_.queue, buf_h_, CL_TRUE, 0, h_cur.size() * 2, h_cur.data(), 0, nullptr, nullptr);
+        float g_ratio = computeGateEnergy(g1, g2) / std::max(1e-6f, tail_cache->anchor_gate_norm);
+        g_ratio = std::clamp(g_ratio, 0.5f, 1.5f);
+        for (size_t k = 0; k < h_cur.size(); ++k) {
+            h_cur[k] = fp32ToFp16(fp16ToFp32(h_cur[k]) + g_ratio * tail_cache->tail_residual_fp32[k]);
+        }
+        env_.api.clEnqueueWriteBuffer(env_.queue, buf_h_, CL_TRUE, 0, h_cur.size() * 2, h_cur.data(), 0, nullptr, nullptr);
+    }
+
     // Final norm_out + proj_out
     {
         env_.api.clSetKernelArg(k_layernorm_mod_, 0, sizeof(cl_mem), &buf_h_);
@@ -838,23 +866,60 @@ bool Qi21Engine::runStep(const float* latents_fp32, int N, float sigma,
     return true;
 }
 
-bool Qi21Engine::denoise2Step(const float* noise_fp32, int N,
+bool Qi21Engine::denoiseSteps(const float* noise_fp32, int N,
                               const float* rope_cos_target, const float* rope_sin_target,
                               const std::vector<std::vector<uint16_t>>& prefix_k,
                               const std::vector<std::vector<uint16_t>>& prefix_v,
-                              int P,
+                              int P, int num_steps, bool use_liteca,
                               std::vector<float>& out_latents_fp32,
                               std::function<void(int, double)> step_cb,
                               int override_layers) {
-    const float sigmas[3] = {1.0f, 0.5f, 0.0f};
+    auto sigmas = buildFlowSigmas(num_steps, N);
+    const int nsteps = (int)sigmas.size() - 1;
     const int C = (int)hdr_.in_ch;
     out_latents_fp32.assign(noise_fp32, noise_fp32 + (size_t)N * C);
-    std::vector<float> vel;
-    for (int s = 0; s < 2; ++s) {
+    std::vector<float> vel, vel_prev, vel_anchor;
+    float g_prev = 1.0f, g_anchor = 1.0f, alpha_ttc = 1.0f;
+    LiteCaTailCache tail_cache;
+    tail_cache.split_layer = std::max(1, (int)hdr_.num_layers - 6);
+
+    for (int s = 0; s < nsteps; ++s) {
+        auto t0 = std::chrono::steady_clock::now();
+        std::vector<float> s1, g1, s2, g2, sout;
+        computeTimestepMod(sigmas[s], s1, g1, s2, g2, sout);
+        float g_cur = computeGateEnergy(g1, g2);
+
+        if (use_liteca && nsteps >= 4 && s == 2 && !vel_anchor.empty()) {
+            // LiteCa full-step skip on Step 2/4 using AdaLN gate transport + TTC + Taylor-1
+            float g_ratio = std::clamp(g_cur / std::max(1e-6f, g_anchor), 0.5f, 1.5f);
+            forecastLiteCaVelocity(vel_prev, vel_anchor, g_ratio, alpha_ttc, vel);
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            float dt = sigmas[s + 1] - sigmas[s];
+            for (size_t i = 0; i < out_latents_fp32.size(); ++i) out_latents_fp32[i] += dt * vel[i];
+            if (step_cb) step_cb(s, ms);
+            continue;
+        }
+
+        LiteCaTailCache* tc = nullptr;
+        if (use_liteca && nsteps == 2) {
+            tail_cache.record = (s == 0);
+            tail_cache.apply = (s == 1);
+            tc = &tail_cache;
+        }
         StepTimings tm;
         if (!runStep(out_latents_fp32.data(), N, sigmas[s], rope_cos_target, rope_sin_target,
-                     prefix_k, prefix_v, P, vel, &tm, override_layers)) {
+                     prefix_k, prefix_v, P, vel, &tm, override_layers, tc)) {
             return false;
+        }
+        if (use_liteca && nsteps >= 4) {
+            if (s == 0) {
+                vel_prev = vel;
+                g_prev = g_cur;
+            } else if (s == 1) {
+                vel_anchor = vel;
+                g_anchor = g_cur;
+                alpha_ttc = fitLiteCaTTC(vel_prev, vel_anchor, g_cur / std::max(1e-6f, g_prev));
+            }
         }
         float dt = sigmas[s + 1] - sigmas[s];
         for (size_t i = 0; i < out_latents_fp32.size(); ++i) {
@@ -863,6 +928,18 @@ bool Qi21Engine::denoise2Step(const float* noise_fp32, int N,
         if (step_cb) step_cb(s, tm.total_ms);
     }
     return true;
+}
+
+bool Qi21Engine::denoise2Step(const float* noise_fp32, int N,
+                              const float* rope_cos_target, const float* rope_sin_target,
+                              const std::vector<std::vector<uint16_t>>& prefix_k,
+                              const std::vector<std::vector<uint16_t>>& prefix_v,
+                              int P,
+                              std::vector<float>& out_latents_fp32,
+                              std::function<void(int, double)> step_cb,
+                              int override_layers) {
+    return denoiseSteps(noise_fp32, N, rope_cos_target, rope_sin_target,
+                        prefix_k, prefix_v, P, 2, false, out_latents_fp32, step_cb, override_layers);
 }
 
 }  // namespace qi21

@@ -20,6 +20,7 @@ import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -121,6 +122,12 @@ public final class MainActivity extends Activity {
                 "DiT DMD2 2-Step · 8-bit Q8 (.asft)", 8_190_578_688L, false),
     };
 
+    private static final ModelSpec[] SPECS_DIT_4STEP = {
+        new ModelSpec("qwen-image-2.1-lightning-4step-q4.asft", ModelDownloader.ASFT_REPO,
+                "qwen-image-2.1/qwen-image-2.1-lightning-4step-q4.asft",
+                "DiT Lightning 4-Step · 4-bit Q4 (.asft)", 4_667_363_328L, false),
+    };
+
     private static final ModelSpec[] SPECS_TE_8B = {
         new ModelSpec("text_encoder/llm.mnn.weight", "Qwen3-VL-8B Weights", 4_732_532_162L, false),
         new ModelSpec("text_encoder/embeddings_int4.bin", "Qwen3-VL-8B Embeddings", 388_956_160L, false),
@@ -152,7 +159,10 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private int backendMode = QwenImage21.BACKEND_AUTO;
     private boolean useDitQ8 = false;
+    private boolean useDit4Step = false;
     private boolean useTextEncoder4B = false;
+    private boolean useLiteCa = false;
+    private boolean syncingLiteCa = false;
 
     private File modelDir;
     private File refCacheDir;
@@ -168,7 +178,8 @@ public final class MainActivity extends Activity {
     private TextView modelsSummary, deviceInfo, dlFileLabel, dlPercentLabel, benchResult, envDetectInfo;
     private Button btnDownloadModels, btnRunBenchmark;
     private RadioGroup rgBackend, rgTextEncoder, rgDitQuant;
-    private RadioButton rbAuto, rbCpu, rbOpencl, rbVulkan, rbNpu, rbTe8b, rbTe4b, rbDitQ4, rbDitQ8;
+    private RadioButton rbAuto, rbCpu, rbOpencl, rbVulkan, rbNpu, rbTe8b, rbTe4b, rbDitQ4, rbDitQ8, rbDit4Step;
+    private CheckBox cbLiteCa, t2iCbLiteCa, i2iCbLiteCa;
     private View dlProgressBox;
     private ProgressBar dlProgressBar;
     private LinearLayout modelFileList;
@@ -213,10 +224,12 @@ public final class MainActivity extends Activity {
         prefs = getSharedPreferences("qi21_settings", MODE_PRIVATE);
         backendMode = prefs.getInt("backend_mode", QwenImage21.BACKEND_AUTO);
         useDitQ8 = prefs.getBoolean("use_dit_q8", false);
+        useDit4Step = prefs.getBoolean("use_dit_4step", false);
         useTextEncoder4B = prefs.getBoolean("use_te_4b", false);
+        useLiteCa = prefs.getBoolean("use_liteca", false);
 
         queue = new JobQueueManager(this, modelDir);
-        queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
+        queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, useDit4Step, useLiteCa);
         queue.setListener(this::refreshQueueUI);
 
         bindViews();
@@ -268,6 +281,10 @@ public final class MainActivity extends Activity {
         rgDitQuant = findViewById(R.id.rg_dit_quant);
         rbDitQ4 = findViewById(R.id.rb_dit_q4);
         rbDitQ8 = findViewById(R.id.rb_dit_q8);
+        rbDit4Step = findViewById(R.id.rb_dit_4step);
+        cbLiteCa = findViewById(R.id.cb_liteca);
+        t2iCbLiteCa = findViewById(R.id.t2i_cb_liteca);
+        i2iCbLiteCa = findViewById(R.id.i2i_cb_liteca);
         dlProgressBox = findViewById(R.id.dl_progress_box);
         dlFileLabel = findViewById(R.id.dl_file_label);
         dlPercentLabel = findViewById(R.id.dl_percent_label);
@@ -357,8 +374,21 @@ public final class MainActivity extends Activity {
         rbNpu.setChecked(backendMode == QwenImage21.BACKEND_NPU);
         rbTe4b.setChecked(useTextEncoder4B);
         rbTe8b.setChecked(!useTextEncoder4B);
-        rbDitQ8.setChecked(useDitQ8);
-        rbDitQ4.setChecked(!useDitQ8);
+        rbDit4Step.setChecked(useDit4Step);
+        rbDitQ8.setChecked(!useDit4Step && useDitQ8);
+        rbDitQ4.setChecked(!useDit4Step && !useDitQ8);
+        syncLiteCaCheckboxes(useLiteCa);
+
+        CheckBox.OnCheckedChangeListener liteCaListener = (btn, isChecked) -> {
+            if (syncingLiteCa) return;
+            useLiteCa = isChecked;
+            prefs.edit().putBoolean("use_liteca", useLiteCa).apply();
+            syncLiteCaCheckboxes(useLiteCa);
+            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, useDit4Step, useLiteCa);
+        };
+        cbLiteCa.setOnCheckedChangeListener(liteCaListener);
+        t2iCbLiteCa.setOnCheckedChangeListener(liteCaListener);
+        i2iCbLiteCa.setOnCheckedChangeListener(liteCaListener);
 
         new Thread(() -> {
             String envTxt;
@@ -375,18 +405,19 @@ public final class MainActivity extends Activity {
             else if (id == R.id.rb_npu) backendMode = QwenImage21.BACKEND_NPU;
             else backendMode = QwenImage21.BACKEND_AUTO;
             prefs.edit().putInt("backend_mode", backendMode).apply();
-            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
+            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, useDit4Step, useLiteCa);
         });
         rgTextEncoder.setOnCheckedChangeListener((g, id) -> {
             useTextEncoder4B = (id == R.id.rb_te_4b);
             prefs.edit().putBoolean("use_te_4b", useTextEncoder4B).apply();
-            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
+            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, useDit4Step, useLiteCa);
             refreshModelStatus();
         });
         rgDitQuant.setOnCheckedChangeListener((g, id) -> {
+            useDit4Step = (id == R.id.rb_dit_4step);
             useDitQ8 = (id == R.id.rb_dit_q8);
-            prefs.edit().putBoolean("use_dit_q8", useDitQ8).apply();
-            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B);
+            prefs.edit().putBoolean("use_dit_4step", useDit4Step).putBoolean("use_dit_q8", useDitQ8).apply();
+            queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, useDit4Step, useLiteCa);
             refreshModelStatus();
         });
 
@@ -414,9 +445,18 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void syncLiteCaCheckboxes(boolean checked) {
+        syncingLiteCa = true;
+        if (cbLiteCa != null) cbLiteCa.setChecked(checked);
+        if (t2iCbLiteCa != null) t2iCbLiteCa.setChecked(checked);
+        if (i2iCbLiteCa != null) i2iCbLiteCa.setChecked(checked);
+        syncingLiteCa = false;
+    }
+
     private List<ModelSpec> activeModelSpecs() {
         List<ModelSpec> list = new ArrayList<>();
-        java.util.Collections.addAll(list, useDitQ8 ? SPECS_DIT_Q8 : SPECS_DIT_Q4);
+        ModelSpec[] ditSpecs = useDit4Step ? SPECS_DIT_4STEP : (useDitQ8 ? SPECS_DIT_Q8 : SPECS_DIT_Q4);
+        java.util.Collections.addAll(list, ditSpecs);
         java.util.Collections.addAll(list, useTextEncoder4B ? SPECS_TE_4B : SPECS_TE_8B);
         java.util.Collections.addAll(list, SPECS_SHARED);
         return list;
