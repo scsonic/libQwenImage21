@@ -28,7 +28,8 @@ android {
             keyPassword 'android'
         }
         release {
-            def relStore = file(System.getProperty('user.home') + '/Documents/qwenimage21-release.jks')
+            def envStorePath = System.getenv('QI21_KEYSTORE_PATH')
+            def relStore = envStorePath ? file(envStorePath) : file(System.getProperty('user.home') + '/Documents/qwenimage21-release.jks')
             if (relStore.exists()) {
                 storeFile relStore
                 storePassword System.getenv('QI21_STORE_PASS') ?: 'qwenimage21play'

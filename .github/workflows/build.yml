@@ -1,8 +1,16 @@
-name: Build
+name: Build Android APK & AAR
 
-# Builds the demo APK and the qwenimage21 AAR. Only needs the prebuilt libMNN.so and headers already
-# checked in under qwenimage21/src/main/ (see README "Building from source"), so this does NOT check out
-# the third_party/MNN submodule — that's only for rebuilding libMNN.so itself.
+# Automatically builds the demo APKs (release + debug), library AAR, and (on tags/dispatch) Play AAB.
+# Uses the prebuilt libMNN.so and headers checked in under qwenimage21/src/main/ — does NOT need the
+# third_party/MNN submodule.
+#
+# Optional repository secrets for Play-signed release builds:
+#   QI21_KEYSTORE_BASE64  - base64-encoded release .jks keystore
+#   QI21_STORE_PASS       - keystore password
+#   QI21_KEY_ALIAS        - key alias
+#   QI21_KEY_PASS         - key password
+# If unset, release APK automatically falls back to the checked-in qwenimage21-debug.keystore so
+# CI APKs remain directly installable and upgradeable in-place.
 on:
   push:
     branches: [main]
@@ -12,13 +20,22 @@ on:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
+    inputs:
+      build_aab:
+        description: 'Also build Android App Bundle (.aab) for Google Play'
+        type: boolean
+        default: true
+      publish_latest_release:
+        description: 'Update the rolling "latest" GitHub pre-release with the built APK'
+        type: boolean
+        default: true
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: write   # only exercised on a v* tag push, to attach assets to that release
+  contents: write   # needed to publish rolling "latest" pre-release on main and v* tag releases
 
 jobs:
   build:
@@ -32,39 +49,93 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      # ubuntu-latest already ships a full Android SDK (cmdline-tools, platform-tools, licenses accepted);
-      # android-actions/setup-android tries to install the long-removed legacy "tools" package and fails.
-      - name: Install the pinned NDK
+      - name: Install Android SDK 36 & pinned NDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" --install "ndk;28.2.13676358"
+          "$SDKMANAGER" --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
 
-      - name: Version and hash for the artifact names
+      - name: Resolve version and commit hash
         id: v
         run: |
+          APP_VER=$(grep -E "versionName" demo/build.gradle | head -n1 | sed -E "s/.*['\"]([^'\"]+)['\"].*/\1/")
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "version=dev" >> "$GITHUB_OUTPUT"
+            echo "version=v${APP_VER:-dev}" >> "$GITHUB_OUTPUT"
           fi
           echo "hash=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Build APK and AAR
-        run: ./gradlew :demo:assembleDebug :qwenimage21:assembleRelease --no-daemon
+      - name: Decode optional release keystore
+        id: sign
+        env:
+          QI21_KEYSTORE_BASE64: ${{ secrets.QI21_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$QI21_KEYSTORE_BASE64" ]; then
+            echo "$QI21_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "keystore_path=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+            echo "signed=release-secret" >> "$GITHUB_OUTPUT"
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "signed=debug-fallback" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Name the build outputs with version + commit hash
+      - name: Build APK, AAR, and optional AAB
+        env:
+          QI21_KEYSTORE_PATH: ${{ steps.sign.outputs.keystore_path }}
+          QI21_STORE_PASS: ${{ secrets.QI21_STORE_PASS }}
+          QI21_KEY_ALIAS: ${{ secrets.QI21_KEY_ALIAS }}
+          QI21_KEY_PASS: ${{ secrets.QI21_KEY_PASS }}
+        run: |
+          chmod +x ./gradlew
+          TASKS=":demo:assembleRelease :demo:assembleDebug :qwenimage21:assembleRelease"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] || [[ "${{ inputs.build_aab }}" == "true" ]]; then
+            TASKS="$TASKS :demo:bundleRelease"
+          fi
+          ./gradlew $TASKS --no-daemon
+
+      - name: Package build outputs & checksums
         id: out
         run: |
-          set -e
-          mkdir out
-          V="${{ steps.v.outputs.version }}"; H="${{ steps.v.outputs.hash }}"
-          apk="out/libQwenImage21-demo-$V-$H.apk"
-          aar="out/qwenimage21-$V-$H.aar"
-          cp demo/build/outputs/apk/debug/demo-debug.apk "$apk"
+          set -euo pipefail
+          mkdir -p out
+          V="${{ steps.v.outputs.version }}"
+          H="${{ steps.v.outputs.hash }}"
+
+          rel_apk="out/libQwenImage21-demo-${V}-${H}-release.apk"
+          dbg_apk="out/libQwenImage21-demo-${V}-${H}-debug.apk"
+          aar="out/qwenimage21-${V}-${H}.aar"
+
+          cp demo/build/outputs/apk/release/demo-release.apk "$rel_apk"
+          cp demo/build/outputs/apk/debug/demo-debug.apk "$dbg_apk"
           cp qwenimage21/build/outputs/aar/qwenimage21-release.aar "$aar"
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
+          echo "rel_apk=$rel_apk" >> "$GITHUB_OUTPUT"
+          echo "dbg_apk=$dbg_apk" >> "$GITHUB_OUTPUT"
           echo "aar=$aar" >> "$GITHUB_OUTPUT"
+
+          if [ -f demo/build/outputs/bundle/release/demo-release.aab ]; then
+            aab="out/libQwenImage21-demo-${V}-${H}.aab"
+            cp demo/build/outputs/bundle/release/demo-release.aab "$aab"
+            echo "aab=$aab" >> "$GITHUB_OUTPUT"
+          fi
+
+          (cd out && sha256sum * > SHA256SUMS.txt)
+
+          {
+            echo "### Build Outputs (${V} · \`${H}\`)"
+            echo "- Signing mode: \`${{ steps.sign.outputs.signed }}\`"
+            echo ""
+            echo "| File | Size |"
+            echo "| --- | ---: |"
+            for f in out/*; do
+              sz=$(du -h "$f" | cut -f1)
+              echo "| \`$(basename "$f")\` | $sz |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -72,13 +143,49 @@ jobs:
           path: out/*
           retention-days: 30
 
-      - name: Attach to the GitHub Release for this tag
+      - name: Publish rolling "latest" pre-release on main
+        if: |
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_latest_release == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V="${{ steps.v.outputs.version }}"
+          H="${{ steps.v.outputs.hash }}"
+          cp "${{ steps.out.outputs.rel_apk }}" out/libQwenImage21-demo-latest.apk
+          cp "${{ steps.out.outputs.aar }}" out/qwenimage21-latest.aar
+          NOTES="Rolling CI build from \`main\` (${V} · commit \`${H}\`). Signing: \`${{ steps.sign.outputs.signed }}\`."
+          if gh release view latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit latest -R "$GITHUB_REPOSITORY" \
+              --title "Latest CI Build (${V} · ${H})" \
+              --notes "$NOTES" \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          else
+            gh release create latest -R "$GITHUB_REPOSITORY" \
+              --title "Latest CI Build (${V} · ${H})" \
+              --notes "$NOTES" \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
+          gh release upload latest \
+            out/libQwenImage21-demo-latest.apk \
+            out/qwenimage21-latest.aar \
+            out/SHA256SUMS.txt \
+            --clobber -R "$GITHUB_REPOSITORY"
+
+      - name: Attach to versioned GitHub Release for v* tags
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           V="${{ steps.v.outputs.version }}"
           gh release view "$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$V" -R "$GITHUB_REPOSITORY" --title "$V" --generate-notes
-          gh release upload "$V" ${{ steps.out.outputs.apk }} ${{ steps.out.outputs.aar }} \
-            --clobber -R "$GITHUB_REPOSITORY"
+          FILES=("${{ steps.out.outputs.rel_apk }}" "${{ steps.out.outputs.dbg_apk }}" "${{ steps.out.outputs.aar }}" "out/SHA256SUMS.txt")
+          if [ -n "${{ steps.out.outputs.aab }}" ]; then
+            FILES+=("${{ steps.out.outputs.aab }}")
+          fi
+          gh release upload "$V" "${FILES[@]}" --clobber -R "$GITHUB_REPOSITORY"
