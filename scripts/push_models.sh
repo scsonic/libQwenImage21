@@ -5,7 +5,7 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="${1:-$ROOT/models/qwen_image21}"
 A="adb ${2:+-s $2}"
-DST=/sdcard/Android/data/com.scsonic.qwenimage21.demo/files/qwen_image21
+DST=/sdcard/Android/data/com.scsonic.qwenimage21/files/qwen_image21
 $A shell mkdir -p $DST/text_encoder
 # adb shell creates these owned by shell:ext_data_rw, mode rwxrws---. On devices where the app process
 # isn't in the ext_data_rw group (observed on a Snapdragon 8 Gen 2 test board), "other" gets zero access

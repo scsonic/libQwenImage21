@@ -6,14 +6,27 @@ on Android, with [MNN](https://github.com/alibaba/MNN) and the OpenCL GPU backen
 **[中文說明 ↓](#中文說明)**
 
 Android library (`qwenimage21`, AAR), demo app, adb CLI, and model conversion scripts.
-Converted models: **[evankuo/ASFT](https://huggingface.co/evankuo/ASFT)** (`.asft` streaming DiT Q4/Q8) & **[evankuo/Qwen-Image-2.1-MNN](https://huggingface.co/evankuo/Qwen-Image-2.1-MNN)** (Text Encoder & Tiny VAE).
+Converted models: **[evankuo/ASFT](https://huggingface.co/evankuo/ASFT)** (`.asft` streaming DiT `qwen-image-2.1-uc-lightning-4step-q4.asft`) & **[evankuo/Qwen-Image-2.1-MNN](https://huggingface.co/evankuo/Qwen-Image-2.1-MNN)** (Text Encoder & Tiny VAE).
 Prebuilt APK/AAR: **[Releases](https://github.com/scsonic/libQwenImage21/releases)**.
 
-> **Native OpenCL / Vulkan / NPU / CPU Layer-by-Layer Streaming + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps) & [LightX2V Lightning 4-step](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning) + [LiteCa](https://github.com/samynhn/LiteCa) (ICLR 2027)** ([`qwen-image-2.1-dmd2-2step-q4.asft`](https://huggingface.co/evankuo/ASFT) / [`qwen-image-2.1-lightning-4step-q4.asft`](https://huggingface.co/evankuo/ASFT)).
-> - **LiteCa Feature Caching (UI Checkbox):** Built-in low-RAM AdaLN gate-transported caching + Test-Time Correction (TTC) — skips Step 2/4 on the 4-step Lightning model (**~25% faster**) and caches tail-block residuals (layers 26–31) on 2-step DMD2 (**~10% faster**) with minimal RAM overhead.
-> Inspired by [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela), the DiT runs on a standalone bare-metal C++17 + OpenCL engine with **2-slot double-buffered layer streaming** (`pread` + `posix_fadvise(POSIX_FADV_DONTNEED)`), custom Adreno `mad()` 4×4 W4A16 GEMM, rank-32 FP16 LoRA `:branch`, and tiled **FlashAttention-2**.
-> - **DiT Peak RAM drops from ~5.5 GB → ~745 MiB** (7.4× lower, flat across all 32 layers) — scales cleanly from **256×256** all the way to **native 1080p Full HD (`1920×1088`, 8,160 tokens)** on-device with **zero OOM**!
-> - **Speed (Snapdragon 8 Gen 2 / Adreno 740):** **41.5 s** (256²) · **45.0 s** (320² App) · **105.4 s** (512²) · **121.1 s** (640×480) · **~96 s** (384² Edit) · **457 s** (720p) · **531 s** (1024²) · **25.6 min** (native 1080p).
+> **Native OpenCL / Vulkan / NPU / CPU Layer-by-Layer Streaming + UC-Q4_K_M [LightX2V Lightning 4-step](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning) + [LiteCa](https://github.com/samynhn/LiteCa) (ICLR 2027)** ([`qwen-image-2.1-uc-lightning-4step-q4.asft`](https://huggingface.co/evankuo/ASFT), 4.35 GiB; also compatible with local DMD2 2-step `.asft` models).
+> - **LiteCa Feature Caching (UI Checkbox, default ON):** Built-in low-RAM AdaLN gate-transported caching + Test-Time Correction (TTC) — skips Step 3/4 on the 4-step Lightning model (**~0.35–0.43 s** instead of ~41–49 s, **~20–25% faster end-to-end**, PSNR `25.25 dB` / Cos `0.9976`) with minimal RAM overhead.
+> - **Zero-OOM `.asft` Layer Streaming:** Inspired by [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela), the DiT runs on a standalone bare-metal C++17 engine (OpenCL / Vulkan 1.3 `OpSDot` W4A8 & W8A8 / Qualcomm QNN NPU / ARM64 NEON CPU) with **2-slot double-buffered layer streaming** (`pread` + `posix_fadvise(POSIX_FADV_DONTNEED)`) and tiled **FlashAttention-2**.
+> - **DiT Peak RAM is flat at ~745 MiB** (~3.5–3.7 GiB total app RSS with Qwen3-VL-4B) — runs smoothly on **8 GB RAM phones** (e.g. Google Pixel 7) all the way from **256×256** to **720p / 1080p Full HD**!
+
+### On-Device UC-Q4_K_M 4-Step Lightning (+ LiteCa) vs DMD2 2-Step Showcase (`512×512`)
+
+**1. `512×512` Text-to-Image (QCS8550 / Adreno 740 OpenCL + Qwen3-VL-4B, Peak RSS 3.51 GiB):**
+
+<p><img src="docs/uc4_vs_dmd2_t2i_grid.jpg" width="96%"/></p>
+
+*UC-Q4_K_M 4-step Lightning + LiteCa (`137.7–146.9 s`, Step 3/4 skipped in `0.35–0.43 s`, PSNR `25.25 dB` vs LiteCa OFF) delivers noticeably sharper hair, skin, fabric, and fur micro-detail than DMD2 2-step (`98.0–102.5 s`).*
+
+**2. `512×512` Sketch-Guided Image Editing — Hat / Glasses / Cat Ears (`210.3–210.8 s` with UC 4-step + LiteCa):**
+
+<p><img src="docs/uc4_sketch_edit_grid.jpg" width="96%"/></p>
+
+*Left: Charcoal outline sketch drawn directly on the base portrait · Center: **UC 4-step Lightning + LiteCa** (`210.3–210.8 s`, preserves natural lighting & background while accurately rendering straw hat, gold-rimmed eyeglasses, and plush cat-ears headband) · Right: DMD2 2-step (`161.7–162.0 s`).*
 
 ### On-Device DMD2 2-step Showcase (Snapdragon 8 Gen 2, OpenCL Layer Streaming)
 
@@ -148,43 +161,33 @@ The engine automatically detects **Qualcomm vs non-Qualcomm** SoCs (`Auto` backe
 
 <p><img src="docs/pixel7_w4a16_vs_w4a8.jpg" width="96%"/></p>
 
-**Also in this repo:** a distilled [Tiny VAE](docs/TINY_VAE.md) (default — ~200x faster decode, near-identical
-output), [multi-reference editing](docs/MULTI_REF.md) (up to 2 images), and a [Download tab](#quick-start-demo-app)
-with per-file size/status so you only fetch what you use.
+**Also in this repo:** a distilled [Tiny VAE](docs/TINY_VAE.md) (default — ~200× faster decode, ~30 MB total) and a 4-tab Android demo app (**Models & Settings**, **Text → Image**, **Image → Image**, **History**) with resumable Hugging Face downloads.
 
 ## Status
 
 | | |
 |---|---|
-| Modes | text-to-image, image editing (1–2 reference images) |
-| Resolution | any size, sides a multiple of 32, 128×128 up; 7 ratios × 6 pixel-budget tiers in the app ([Sizes](#sizes)) |
-| Tested device | Snapdragon 8 Gen 2 (Adreno 740), 16 GB RAM, Android 13 |
-| Speed | int4+Turbo ~220 s end to end at ~512² (6 steps); base int4 ~450 s (20 steps) |
-| Model download | ~9.9 GB default (text encoder+vision 5.4 GB, DiT 4.5 GB, tiny VAE 30 MB); Turbo DiT +5.2 GB |
-| Requirements | arm64 Android 8.0+, OpenCL GPU, **12 GB+ RAM recommended**, ~11 GB free storage |
-| 2-bit DiT | **Not recommended** — see the callout above and [docs/TWOBIT.md](docs/TWOBIT.md) |
-
-Full per-step timings (text-to-image, image editing, Turbo, multiple reference images): [docs/MORE.md](docs/MORE.md#timings).
+| Modes | Text-to-image, image editing (1–5 reference images in UI; streaming 1–2 ref native path) |
+| DiT Format | **ASFT (`.asft`)** — 4096-byte page-aligned, 32-layer double-buffered streaming (`qwen-image-2.1-uc-lightning-4step-q4.asft`, 4.35 GiB) |
+| Compute Backends | **Auto** · **OpenCL** (Adreno W4A16) · **Vulkan 1.3** (`OpSDot` W4A8 / W8A8 / W4A16) · **Qualcomm QNN NPU** (Hexagon HTP) · **ARM64 NEON FP16 CPU** |
+| Resolution | Any `W×H` multiple of 32 (presets from `256×256` up to `1920×1088` 1080p + Custom `×32`) |
+| Tested Devices | Snapdragon 8 Gen 2 / QCS8550 (Adreno 740, OpenCL) & **Google Pixel 7 (8 GB RAM, Tensor G2 / Mali-G710, Vulkan 1.3 W4A8)** |
+| Peak RAM | **~3.5 – 3.7 GiB** total app RSS with Qwen3-VL-4B (DiT streaming peak ~745 MiB — runs smoothly on **8 GB RAM** phones) |
+| Model Download | ~7.1 GB with Qwen3-VL-4B (DiT `.asft` 4.35 GiB + Qwen3-VL-4B 2.7 GB + Tiny VAE 30 MB); or ~9.5 GB with Qwen3-VL-8B |
+| Requirements | arm64 Android 8.0+ (API 26+, target API 36), **8 GB+ RAM**, ~8–10 GB free storage |
 
 ## Quick start (demo app)
 
-1. Install: grab the APK from [Releases](https://github.com/scsonic/libQwenImage21/releases), or build it:
+1. Install: grab the latest signed APK from [Releases](https://github.com/scsonic/libQwenImage21/releases) (automatically versioned & signed with a fixed debug keystore so newer APKs always upgrade in-place), or build locally:
    ```bash
    git clone https://github.com/scsonic/libQwenImage21.git && cd libQwenImage21
    ./gradlew :demo:installDebug
    ```
-2. Open the **Download** tab, check **Standard** + **Turbo** (recommended) or any other combination, tap
-   **Download models from Hugging Face** (resumable, checksum-verified) — or from a computer:
-   ```bash
-   hf download evankuo/Qwen-Image-2.1-MNN --local-dir models/qwen_image21 --exclude "dit_2bit*"
-   scripts/push_models.sh models/qwen_image21
-   ```
-3. On **Text → Image** or **Image Edit**, enter a prompt (or reuse one from **History**), pick a size or an
-   input image, and tap **Generate** / **Edit image**. Any option whose model file isn't downloaded yet is
-   grayed out with a note on what to fetch.
-
-If a stage doesn't fit in memory the app shows a retryable *out of memory* dialog; if Android kills the app
-anyway, the next launch reports which stage and settings ran out.
+2. Open **Models & Settings**:
+   - Choose **Text Encoder** (`Qwen3-VL-4B` recommended for 8 GB phones, or `Qwen3-VL-8B`), **DiT** (`UC Lightning 4-Step Q4 .asft`, default), and **LiteCa** (default ON).
+   - Tap **Download Selected Models** (resumable downloads from [`evankuo/ASFT`](https://huggingface.co/evankuo/ASFT) and [`evankuo/Qwen-Image-2.1-MNN`](https://huggingface.co/evankuo/Qwen-Image-2.1-MNN)) — or push a local folder via `scripts/push_models.sh models/qwen_image21`.
+   - Optionally tap **Run GEMM Micro-Benchmark** to measure OpenCL vs Vulkan vs CPU GFLOPS on your device.
+3. Switch to **Text → Image** or **Image → Image**, enter your prompt, select a resolution preset or custom `×32` size, and tap **Add to Queue**. View, save, or one-tap **Re-run** past results from the **History** tab.
 
 ## Using the library
 
@@ -200,116 +203,75 @@ dependencies { implementation project(':qwenimage21') }
 ```java
 File modelDir = new File(context.getExternalFilesDir(null), "qwen_image21");
 
-// Background thread — everything below blocks for seconds to minutes.
-if (QwenImage21.missingTurboDitFiles(modelDir) != null) {
-    new ModelDownloader().download(modelDir, false, true, true, (file, done, total) -> { /* progress */ });
-}
+QwenImage21.Options options = new QwenImage21.Options();
+options.backendMode = QwenImage21.BACKEND_AUTO; // Auto-picks OpenCL on Qualcomm, Vulkan W4A8 on Pixel/Mali
+options.useDit4Step = true;                     // qwen-image-2.1-uc-lightning-4step-q4.asft
+options.useLiteCa = true;                       // LiteCa Step-3/4 feature cache (~25% faster)
+options.useTextEncoder4B = true;                // Qwen3-VL-4B + proj_4b_to_8b.bin (~3.5 GiB peak RAM)
 
-QwenImage21.Options options = new QwenImage21.Options();  // DiT on GPU, text encoder + VAE on CPU
-options.turbo = true;  // dit_turbo.mnn, fixed 6 steps — the recommended setup
 try (QwenImage21 qi = new QwenImage21(modelDir, options)) {
-    Bitmap a = qi.generate("A red apple on a wooden table", QwenImage21.Size.LANDSCAPE_4_3, 6, 42,
-                           new File(context.getCacheDir(), "a.png"), p -> Log.d("QI", p + "%"));
-    Bitmap b = qi.edit("Change the background to a sunset beach", inputJpgOrPng,
-                       QwenImage21.Size.Tier.STANDARD, 6, 42, new File(context.getCacheDir(), "b.png"), null);
-} catch (QwenImage21Exception e) {
-    if (e.isOutOfMemory()) { /* the instance is still usable — retry later */ }
+    Bitmap a = qi.generate("A cute Shiba Inu wearing a red scarf in a Kyoto cafe",
+                           512, 512, 4, 42, new File(context.getCacheDir(), "a.png"), p -> Log.d("QI", p + "%"));
+    Bitmap b = qi.edit("Make the woman wear a woven straw sun hat", inputJpgOrPng,
+                       512, 512, 4, 42, new File(context.getCacheDir(), "b.png"), null);
 }
 ```
 
-- **Memory:** each stage checks `MemAvailable` first and throws `QwenImage21Exception.OUT_OF_MEMORY` instead of
-  getting killed; buffers are released on failure so calling again is safe. `Options.crashMarkerFile` +
-  `QwenImage21.readCrashMarker(file)` catch runs the low-memory killer ends outright.
-- Output is **RGBA** — Qwen-Image-2.1 can generate transparent images directly.
-- Key `Options`: `turbo` (6-step Turbo — recommended), `dit2Bit` (not recommended, see above), `tinyVae`
-  (default true), `refSize` (`FULL`/`HALF` for a 2nd reference image). Logcat tags: `MNNJNI`, `QwenImage21`.
-
-## Sizes
-
-Pick an **aspect ratio** and a **pixel budget** (`Size.of(Ratio, Tier)`; `Size.all()` lists every combination).
-Sides keep the area and round to a multiple of 32, so short sides only approximate the ratio — the app shows the
-exact output.
-
-| Ratio | Standard ~512² | Fast ~384² | Tiny ~320² (default) | Micro ~256² | Nano ~192² | Pico ~128² |
-|---|---|---|---|---|---|---|
-| 1:1 | 512×512 | 384×384 | 320×320 | 256×256 | 192×192 | 128×128 |
-| 16:9 | 672×384 | 512×288 | 416×256 | 352×192 | 256×160 | 160×96 |
-| 9:16 | 384×672 | 288×512 | 256×416 | 192×352 | 160×256 | 96×160 |
-
-(4:3/3:4/3:2/2:3 also available — see `Size.Ratio` / the app's spinner.) Standard wants 16 GB+ RAM; Fast/Tiny
-12 GB+; Micro/Nano/Pico are for RAM-constrained devices and aren't quality-evaluated the way the first three are.
-**Fast holds an edited subject's identity better than Standard** (same portrait/prompt/seed: Standard tends to
-redraw the person, Fast keeps face/hair/pose).
-
-## How it works
+## How ASFT streaming works
 
 ```
-prompt ─► Qwen3-VL-8B (MNN LLM, int4, CPU) ─► DiT text prefix (cached K/V, once per prompt)
-noise  ─► [DiT step over image tokens, attending to cached K/V] × N ─► Euler (flow matching) ─► VAE ─► RGBA PNG
+prompt (+ ref image) ─► Qwen3-VL-4B (+ 4B→8B adapter) or Qwen3-VL-8B (MNN int4, CPU) ─► DiT Prefix K/V cache
+noise                ─► [32-layer double-buffered .asft streaming DiT + LiteCa] × 4  ─► Euler flow matching ─► Tiny VAE ─► PNG
 ```
 
-- **Image editing** adds the input image through the vision tower and the VAE encoder; the prefix becomes
-  `[text | image latents | text]`, cached the same way.
-- **DiT weights are GGUF Q4_K, copied losslessly** into MNN's int4 format (`export/q4k.py`) — no re-quantization.
-  The optional 2-bit variant does the same with Q2_K (`export/q2k.py`), block size 16.
-- **Text encoder** is byte-identical to Qwen3-VL-8B-Instruct, so the existing MNN build is reused as-is.
-- **VAE runs in fp16** via a residual-stream rescale (`÷256` + RMSNorm pre-divide) that doesn't change output.
-- K/V cache is one tensor per layer, not one big blob, to stay under OpenCL's 1 GiB buffer limit on long edit
-  prefixes.
+- **`.asft` (`ASFTQI21`) format** (`export/convert_qwen_image_21_to_asft.py`): converts GGUF Q4_K_M / Q8_0 DiT weights + Lightning / DMD2 LoRA into a 4096-byte page-aligned binary packed for coalesced GPU `uint4` + `half2` loads.
+- **2-slot double-buffered layer streaming** (`ring_streamer.cpp`): while the GPU computes layer `L`, a background I/O thread `pread`s layer `L+1` and evicts finished pages via `posix_fadvise(POSIX_FADV_DONTNEED)`, keeping DiT memory flat (~745 MiB) regardless of total model size.
+- **Cross-SoC acceleration**: Adreno OpenCL W4A16 (`dit_engine.cpp`), Vulkan 1.3 `OpSDot` W4A8/W8A8 & W4A16 (`vk_engine.cpp`), Qualcomm QNN HTP (`qnn_htp.cpp`), and ARM64 NEON FP16 CPU (`cpu_engine.cpp`).
+- **LiteCa caching** (`liteca_cache.h`): AdaLN gate-energy transport + Test-Time Correction skips Step 3/4 in `< 0.5 s` with near-identical output.
 
-Why MNN/OpenCL over alternatives, and more implementation detail: [docs/MORE.md](docs/MORE.md).
-Inference code: [`scsonic/MNN` branch `qwen-image-21`](https://github.com/scsonic/MNN/tree/qwen-image-21).
+## Building from source
 
-## Limitations
+A prebuilt `libMNN.so` and headers are checked in under `qwenimage21/src/main/`, so building the APK/AAR requires only Android SDK 36 + NDK `28.2.13676358` (no `third_party/MNN` checkout needed):
 
-- ~19 s/DiT step at ~512² on the base model (Turbo: ~22 s/step × 6 instead of 20+).
-- VAE decode runs on CPU (it exhausted GPU memory at 512×512 on the test phone) — not an issue with the default
-  Tiny VAE, which is small enough for GPU.
-- Editing takes 1–2 input images; no CFG (steps default to 20, official default is 40).
-- Untested on phones under 12 GB RAM.
+```bash
+./gradlew :demo:assembleDebug :qwenimage21:assembleRelease
+```
+
+To convert a GGUF DiT + Lightning/DMD2 LoRA into `.asft`:
+
+```bash
+python3 export/convert_qwen_image_21_to_asft.py \
+  --gguf qwen-image-2.1-UC-Q4_K_M.gguf \
+  --lora pytorch_lora_weights.safetensors \
+  --out qwen-image-2.1-uc-lightning-4step-q4.asft
+```
 
 ## License
 
 Code: Apache-2.0 (`LICENSE`; MNN is also Apache-2.0). Model weights: derived from Qwen-Image-2.1 under the
 [Qwen Research License Agreement](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) — check its terms
-before non-research use.
+before non-research use. Privacy policy for the Android app: [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
 
 ## Acknowledgements
 
-[Qwen-Image](https://github.com/QwenLM/Qwen-Image-2.1) (Alibaba Qwen team), [MNN](https://github.com/alibaba/MNN),
-[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) for the GGUF conversion, and
-[diffusers](https://github.com/huggingface/diffusers) for the reference implementation.
+[Qwen-Image](https://github.com/QwenLM/Qwen-Image-2.1) (Alibaba Qwen team),
+[KasugaiSakura/Qwen-Image-2.1-Uncensored-Abenzerps-GGUF](https://huggingface.co/KasugaiSakura/Qwen-Image-2.1-Uncensored-Abenzerps-GGUF),
+[lightx2v/Qwen-Image-2.1-Lightning](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning),
+[LiteCa](https://github.com/samynhn/LiteCa),
+[sfumato-ai/tela](https://github.com/sfumato-ai/tela),
+[MNN](https://github.com/alibaba/MNN), and [diffusers](https://github.com/huggingface/diffusers).
 
 ---
 
 ## 中文說明
 
-在 Android 手機上**完全離線**跑 Qwen-Image-2.1 文生圖與圖片編輯：MNN、OpenCL GPU。
+在 Android 手機上**完全離線**執行 Qwen-Image-2.1 文生圖與圖片編輯，採用 **`.asft` 逐層串流格式**與原生 GPU / NPU / CPU 引擎，**8 GB 記憶體手機即可穩定順跑（無 OOM）**。
 
-> **最新推薦：原生 OpenCL / Vulkan / NPU / CPU 逐層串流 + [DMD2 2-step V1.5](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps)**（[`evankuo/ASFT`](https://huggingface.co/evankuo/ASFT) 統一 `.asft` 格式：`qwen-image-2.1-dmd2-2step-q4.asft` / `q8.asft`，固定 **2 步**）。參考 [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) 的逐層串流概念，以裸機 C++17 + OpenCL 實作 2-slot 雙緩衝預取、手寫 Adreno `mad()` 4×4 W4A16 GEMM、rank-32 FP16 LoRA `:branch` 與 **FlashAttention-2**：
-> - **DiT 峰值記憶體從 ~5.5 GB 降至 ~745 MiB**（降幅 **7.4×**，32 層全程平滑不隨模型大小增長），從 256×256 一路到 **原生 1080p Full HD（1920×1088，8,160 tokens）** 皆可在手機上 0 OOM 跑完！
-> - **Snapdragon 8 Gen 2（Adreno 740）實測**：256² **41.5 秒**、320² App **45.0 秒**、512² **105.4 秒**、640×480 **121.1 秒**、800×448 **142.6 秒**、960×544 **214.7 秒**、720p **457 秒**、1024² **531 秒**、1080p **25.6 分鐘**、384² 圖片編輯 **~96 秒**。
+> **最新預設模型：UC-Q4_K_M + [LightX2V 4-Step Lightning](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning) + [LiteCa](https://github.com/samynhn/LiteCa) 加速**（[`evankuo/ASFT`](https://huggingface.co/evankuo/ASFT) → `qwen-image-2.1-uc-lightning-4step-q4.asft`，4.35 GiB）：
+> - **32 層雙緩衝逐層串流**：DiT 峰值記憶體僅 **~745 MiB**（搭配 Qwen3-VL-4B 整支 App 峰值約 **3.5 – 3.7 GiB**），在 **Pixel 7（8 GB RAM）** 可連續跑完 `1280×736` 修圖，在 **QCS8550 / 8 Gen 2** 可一路跑到原生 **1080p Full HD (`1920×1088`)**。
+> - **LiteCa 特徵快取（UI 預設勾選）**：4 步模式下 Step 3/4 僅需 **0.35 – 0.43 秒**（整體提速約 20–25%，畫質 `PSNR 25.25 dB` / `Cos 0.9976`）。
+> - **跨晶片自動後端 (`Auto`)**：高通裝置自動走 OpenCL W4A16（支援可選 QNN NPU）；Google Pixel / 聯發科 / Exynos 等裝置自動走 **Vulkan 1.3 `OpSDot` W4A8 / W8A8**（Pixel 7 達 328.6 GFLOPS）並附帶 ARM64 NEON FP16 CPU 後備。
 
-- **快速開始**：安裝 [Releases](https://github.com/scsonic/libQwenImage21/releases) 的 APK → App 裡切到
-  **Download** 分頁，勾選 Standard + Turbo（推薦）後按「Download models」（可續傳、會驗證 checksum）→ 切到
-  **Text → Image** 或 **Image Edit** → 輸入 prompt → Generate。選項旁邊若變灰色，代表該功能需要的模型檔案還
-  沒下載，小字會說明要去 Download 分頁抓什麼。
-- **尺寸**：比例（1:1/4:3/3:4/3:2/2:3/16:9/9:16）和大小（Standard ~512²、Fast ~384²、Tiny ~320²【App 預設】、
-  Micro/Nano/Pico 更小，給記憶體吃緊的裝置用，畫質未完整評估）分開選，App 會顯示實際輸出尺寸。**編輯時 Fast
-  比 Standard 更容易保住原本人物**（同張人像同 prompt/seed，Standard 容易整個換掉）。
-- **為什麼用 MNN / OpenCL**：OpenCL 是目前 Android 上最快的通用 GPU 路徑；NPU 需要針對每代晶片各自轉檔，且
-  圖片編輯用的 vision tower 還沒辦法上 NPU。詳見 [docs/MORE.md](docs/MORE.md)。
-- **記憶體不足**：各階段執行前會先檢查可用記憶體，不夠就跳出可重試的 *Out of memory* 對話框；若系統直接把
-  App 殺掉，下次開啟會顯示是哪個階段、哪組設定不足。
-- **當函式庫用**：`generate(prompt, Size, steps, seed, outPng, listener)` 文生圖、
-  `edit(prompt, inputImage, Tier, steps, seed, outPng, listener)` 圖片編輯，錯誤丟 `QwenImage21Exception`
-  （`isOutOfMemory()`），需在背景執行緒呼叫。
-- **轉檔重點**：DiT 用 GGUF Q4_K 無損搬進 MNN int4；文字編碼器直接重用 Qwen3-VL-8B-Instruct 的 MNN 版；VAE
-  用殘差流 ÷256 + RMSNorm 預除 max|x| 讓 fp16 不溢位。細節見 [docs/MORE.md](docs/MORE.md)。
-- **Turbo（推薦）**：[Viggle-turbo](https://huggingface.co/Viggle/Qwen-Image-2.1-viggle-turbo) LoRA，6 步取代
-  20–40 步、總時間約減半，以「不合併」方式套用（原 int4 權重不動，LoRA 另存一個 fp16 小分支）。細節見
-  [docs/TURBO.md](docs/TURBO.md)。
-- **雙參考圖編輯（實驗中）**：編輯模式可加第二張參考圖，不需新模型檔案。細節見 [docs/MULTI_REF.md](docs/MULTI_REF.md)。
-- **CI**：push 到 `main` 或打 tag 會自動編出 APK/AAR；打 `v*` tag 會附加到對應的 GitHub Release。
-- **更多**：adb command line、原始碼編譯、repo 目錄結構、完整效能表格見 [docs/MORE.md](docs/MORE.md)。
-- **授權**：程式碼 Apache-2.0；模型依 Qwen Research License。
+- **快速開始**：到 [Releases](https://github.com/scsonic/libQwenImage21/releases) 下載最新 APK（由 GitHub CI/CD 自動遞增版號並以固定金鑰簽章，可直接覆蓋升級）→ 進 **Models & Settings** 選擇 Text Encoder（8 GB 手機推薦 `Qwen3-VL-4B`）與 `UC Lightning 4-Step Q4 (.asft)` 後一鍵下載 → 切到 **Text → Image** 或 **Image → Image** 即可離線生圖與修圖，完成紀錄會保存在 **History** 分頁並支援存檔與一鍵 Re-run。
+- **CI/CD 自動建置**：每次推送到 `main` 會自動遞增版號、以固定簽章金鑰編譯 APK / AAR 並發佈至 GitHub Releases。
+- **授權**：程式碼採 Apache-2.0；模型權重請遵循 Qwen Research License。App 隱私權政策見 [PRIVACY_POLICY.md](PRIVACY_POLICY.md)。
