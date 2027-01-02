@@ -1,16 +1,20 @@
-name: Build Android APK & AAR
+name: Build & Release Android APK
 
-# Automatically builds the demo APKs (release + debug), library AAR, and (on tags/dispatch) Play AAB.
-# Uses the prebuilt libMNN.so and headers checked in under qwenimage21/src/main/ — does NOT need the
-# third_party/MNN submodule.
+# Automatically manages version numbers, signs with the checked-in qwenimage21-debug.keystore
+# (so every CI build shares the exact same signing key and can always upgrade in-place),
+# builds APK/AAR (and optional AAB), and publishes directly to the GitHub Releases tab.
+#
+# Versioning rules:
+# - Base major.minor.patch is read from demo/build.gradle (e.g. 1.0.4).
+# - On push to `main`: finds the latest `v{major}.{minor}.*` git tag and auto-increments patch
+#   (e.g. v1.0.4 -> v1.0.5 -> v1.0.6), computing a strictly monotonic versionCode
+#   `major*10000 + minor*100 + patch` (e.g. 10004, 10005, 10006), and publishes a new GitHub Release.
+# - On manual `v*` tag push: uses that exact tag version.
+# - On pull_request: builds APK/AAR as Actions artifacts only (no Release created).
 #
 # Optional repository secrets for Play-signed release builds:
-#   QI21_KEYSTORE_BASE64  - base64-encoded release .jks keystore
-#   QI21_STORE_PASS       - keystore password
-#   QI21_KEY_ALIAS        - key alias
-#   QI21_KEY_PASS         - key password
-# If unset, release APK automatically falls back to the checked-in qwenimage21-debug.keystore so
-# CI APKs remain directly installable and upgradeable in-place.
+#   QI21_KEYSTORE_BASE64, QI21_STORE_PASS, QI21_KEY_ALIAS, QI21_KEY_PASS
+# If unset, signing always uses the checked-in `qwenimage21-debug.keystore` (fixed SHA-256).
 on:
   push:
     branches: [main]
@@ -24,9 +28,9 @@ on:
       build_aab:
         description: 'Also build Android App Bundle (.aab) for Google Play'
         type: boolean
-        default: true
-      publish_latest_release:
-        description: 'Update the rolling "latest" GitHub pre-release with the built APK'
+        default: false
+      publish_release:
+        description: 'Publish a new versioned GitHub Release'
         type: boolean
         default: true
 
@@ -35,13 +39,15 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write   # needed to publish rolling "latest" pre-release on main and v* tag releases
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v5
         with:
@@ -58,18 +64,47 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;28.2.13676358"
 
-      - name: Resolve version and commit hash
+      - name: Compute auto-incremented version
         id: v
         run: |
-          APP_VER=$(grep -E "versionName" demo/build.gradle | head -n1 | sed -E "s/.*['\"]([^'\"]+)['\"].*/\1/")
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=v${APP_VER:-dev}" >> "$GITHUB_OUTPUT"
-          fi
-          echo "hash=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          git fetch --tags --force
 
-      - name: Decode optional release keystore
+          BASE_VER=$(grep -E "versionName" demo/build.gradle | head -n1 | sed -E "s/.*'([0-9]+\.[0-9]+\.[0-9]+)'.*/\1/")
+          IFS='.' read -r MAJOR MINOR BASE_PATCH <<< "${BASE_VER:-1.0.0}"
+
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER_NAME="${TAG#v}"
+            IFS='.' read -r T_MAJ T_MIN T_PAT <<< "${VER_NAME%%-*}"
+            VER_CODE=$(( ${T_MAJ:-1} * 10000 + ${T_MIN:-0} * 100 + ${T_PAT:-0} ))
+          else
+            LATEST_TAG=$(git tag --list "v${MAJOR}.${MINOR}.*" --sort=-v:refname | head -n1 || true)
+            if [ -n "$LATEST_TAG" ]; then
+              LAST_PATCH="${LATEST_TAG##*.}"
+              NEXT_PATCH=$(( LAST_PATCH + 1 ))
+              if [ "$NEXT_PATCH" -lt "$BASE_PATCH" ]; then
+                NEXT_PATCH="$BASE_PATCH"
+              fi
+            else
+              NEXT_PATCH="$BASE_PATCH"
+            fi
+            VER_NAME="${MAJOR}.${MINOR}.${NEXT_PATCH}"
+            TAG="v${VER_NAME}"
+            VER_CODE=$(( MAJOR * 10000 + MINOR * 100 + NEXT_PATCH ))
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+              VER_NAME="${VER_NAME}-pr.${{ github.event.pull_request.number }}"
+            fi
+          fi
+
+          HASH=$(git rev-parse --short=8 HEAD)
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "hash=${HASH}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${TAG} (versionName=${VER_NAME}, versionCode=${VER_CODE}, commit=${HASH})"
+
+      - name: Configure signing keystore
         id: sign
         env:
           QI21_KEYSTORE_BASE64: ${{ secrets.QI21_KEYSTORE_BASE64 }}
@@ -80,7 +115,7 @@ jobs:
             echo "signed=release-secret" >> "$GITHUB_OUTPUT"
           else
             echo "keystore_path=" >> "$GITHUB_OUTPUT"
-            echo "signed=debug-fallback" >> "$GITHUB_OUTPUT"
+            echo "signed=repo-debug-keystore (fixed SHA-256)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build APK, AAR, and optional AAB
@@ -95,19 +130,21 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]] || [[ "${{ inputs.build_aab }}" == "true" ]]; then
             TASKS="$TASKS :demo:bundleRelease"
           fi
-          ./gradlew $TASKS --no-daemon
+          ./gradlew $TASKS \
+            -PappVersionCode="${{ steps.v.outputs.version_code }}" \
+            -PappVersionName="${{ steps.v.outputs.version_name }}" \
+            --no-daemon
 
       - name: Package build outputs & checksums
         id: out
         run: |
           set -euo pipefail
           mkdir -p out
-          V="${{ steps.v.outputs.version }}"
-          H="${{ steps.v.outputs.hash }}"
+          T="${{ steps.v.outputs.tag }}"
 
-          rel_apk="out/libQwenImage21-demo-${V}-${H}-release.apk"
-          dbg_apk="out/libQwenImage21-demo-${V}-${H}-debug.apk"
-          aar="out/qwenimage21-${V}-${H}.aar"
+          rel_apk="out/libQwenImage21-demo-${T}.apk"
+          dbg_apk="out/libQwenImage21-demo-${T}-debug.apk"
+          aar="out/qwenimage21-${T}.aar"
 
           cp demo/build/outputs/apk/release/demo-release.apk "$rel_apk"
           cp demo/build/outputs/apk/debug/demo-debug.apk "$dbg_apk"
@@ -118,7 +155,7 @@ jobs:
           echo "aar=$aar" >> "$GITHUB_OUTPUT"
 
           if [ -f demo/build/outputs/bundle/release/demo-release.aab ]; then
-            aab="out/libQwenImage21-demo-${V}-${H}.aab"
+            aab="out/libQwenImage21-demo-${T}.aab"
             cp demo/build/outputs/bundle/release/demo-release.aab "$aab"
             echo "aab=$aab" >> "$GITHUB_OUTPUT"
           fi
@@ -126,8 +163,8 @@ jobs:
           (cd out && sha256sum * > SHA256SUMS.txt)
 
           {
-            echo "### Build Outputs (${V} · \`${H}\`)"
-            echo "- Signing mode: \`${{ steps.sign.outputs.signed }}\`"
+            echo "### Build Outputs (${T} · versionCode \`${{ steps.v.outputs.version_code }}\` · \`${{ steps.v.outputs.hash }}\`)"
+            echo "- Signing key: \`${{ steps.sign.outputs.signed }}\`"
             echo ""
             echo "| File | Size |"
             echo "| --- | ---: |"
@@ -139,53 +176,40 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: libQwenImage21-${{ steps.v.outputs.version }}-${{ steps.v.outputs.hash }}
+          name: libQwenImage21-${{ steps.v.outputs.tag }}-${{ steps.v.outputs.hash }}
           path: out/*
           retention-days: 30
 
-      - name: Publish rolling "latest" pre-release on main
+      - name: Publish versioned GitHub Release
         if: |
-          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'workflow_dispatch' && inputs.publish_latest_release == true)
+          (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          V="${{ steps.v.outputs.version }}"
-          H="${{ steps.v.outputs.hash }}"
-          cp "${{ steps.out.outputs.rel_apk }}" out/libQwenImage21-demo-latest.apk
-          cp "${{ steps.out.outputs.aar }}" out/qwenimage21-latest.aar
-          NOTES="Rolling CI build from \`main\` (${V} · commit \`${H}\`). Signing: \`${{ steps.sign.outputs.signed }}\`."
-          if gh release view latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit latest -R "$GITHUB_REPOSITORY" \
-              --title "Latest CI Build (${V} · ${H})" \
-              --notes "$NOTES" \
-              --prerelease \
-              --target "$GITHUB_SHA"
-          else
-            gh release create latest -R "$GITHUB_REPOSITORY" \
-              --title "Latest CI Build (${V} · ${H})" \
-              --notes "$NOTES" \
-              --prerelease \
-              --target "$GITHUB_SHA"
-          fi
-          gh release upload latest \
-            out/libQwenImage21-demo-latest.apk \
-            out/qwenimage21-latest.aar \
-            out/SHA256SUMS.txt \
-            --clobber -R "$GITHUB_REPOSITORY"
-
-      - name: Attach to versioned GitHub Release for v* tags
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          V="${{ steps.v.outputs.version }}"
-          gh release view "$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$V" -R "$GITHUB_REPOSITORY" --title "$V" --generate-notes
-          FILES=("${{ steps.out.outputs.rel_apk }}" "${{ steps.out.outputs.dbg_apk }}" "${{ steps.out.outputs.aar }}" "out/SHA256SUMS.txt")
+          T="${{ steps.v.outputs.tag }}"
+          FILES=(
+            "${{ steps.out.outputs.rel_apk }}"
+            "${{ steps.out.outputs.aar }}"
+            "out/SHA256SUMS.txt"
+          )
           if [ -n "${{ steps.out.outputs.aab }}" ]; then
             FILES+=("${{ steps.out.outputs.aab }}")
           fi
-          gh release upload "$V" "${FILES[@]}" --clobber -R "$GITHUB_REPOSITORY"
+
+          if gh release view "$T" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$T" "${FILES[@]}" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$T" "${FILES[@]}" \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$T" \
+              --generate-notes \
+              --latest
+          fi
+
+          # Clean up legacy rolling "latest" pre-release if present so the Releases tab stays clean
+          if gh release view latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete latest --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          fi
