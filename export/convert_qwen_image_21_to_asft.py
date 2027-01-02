@@ -228,25 +228,34 @@ def convert(gguf_path: str, lora_path: str, out_path: str, quant: str = "q4", la
             nk = load_bf16_gguf(gt[f"transformer_blocks.{i}.attn.norm_k.weight"]).astype(np.float32)
             lbuf[layer_offsets[0]:layer_offsets[0] + nq.nbytes] = nq.tobytes()
             lbuf[layer_offsets[1]:layer_offsets[1] + nk.nbytes] = nk.tobytes()
-            for suffix, oc, ic, idx in q_specs:
-                t = gt[f"transformer_blocks.{i}.{suffix}"]
+            def pack_q_tensor(t, oc, ic):
                 if is_q8:
-                    qp, sm = q8_0_to_gpu_soa(t, oc, ic)
-                elif t.tensor_type == gguf.GGMLQuantizationType.Q4_K:
-                    qp, sm = q4k_to_gpu_soa(t.data, oc, ic)
+                    return q8_0_to_gpu_soa(t, oc, ic)
+                if t.tensor_type == gguf.GGMLQuantizationType.Q4_K:
+                    return q4k_to_gpu_soa(t.data, oc, ic)
+                w = gguf.quants.dequantize(t.data, t.tensor_type).astype(np.float32).reshape(oc, ic // 32, 32)
+                wmin = np.min(w, axis=-1)
+                wmax = np.max(w, axis=-1)
+                sc = np.maximum((wmax - wmin) / 15.0, 1e-8)
+                mn = -wmin
+                q = np.clip(np.round((w + mn[..., None]) / sc[..., None]), 0, 15).astype(np.uint8)
+                packed = (q[..., 0::2] | (q[..., 1::2] << 4)).astype(np.uint8)
+                qp = np.ascontiguousarray(packed.transpose(1, 0, 2), dtype=np.uint8)
+                sm = np.ascontiguousarray(np.stack([sc.T, mn.T], axis=-1).astype(np.float16))
+                return qp, sm
+
+            for suffix, oc, ic, idx in q_specs:
+                key = f"transformer_blocks.{i}.{suffix}"
+                if suffix == "img_mlp.gate_up.weight" and key not in gt:
+                    # Diffusers-style split MLP: gate_layer [MLP, DIM] + proj [MLP, DIM] -> fused [2*MLP, DIM]
+                    t_gate = gt[f"transformer_blocks.{i}.img_mlp.gate_layer.weight"]
+                    t_proj = gt[f"transformer_blocks.{i}.img_mlp.proj.weight"]
+                    qpg, smg = pack_q_tensor(t_gate, MLP, ic)
+                    qpp, smp = pack_q_tensor(t_proj, MLP, ic)
+                    qp = np.ascontiguousarray(np.concatenate([qpg, qpp], axis=1))
+                    sm = np.ascontiguousarray(np.concatenate([smg, smp], axis=1))
                 else:
-                    # Fallback for Q4_K_M mixed tensors (e.g. Q5_K/Q6_K/F16): dequantize then Q4 group-32 pack
-                    w = gguf.dequantize(t.data, t.tensor_type).astype(np.float32).reshape(oc, ic // 32, 32)
-                    wmin = np.min(w, axis=-1)
-                    wmax = np.max(w, axis=-1)
-                    sc = np.maximum((wmax - wmin) / 15.0, 1e-8)
-                    mn = -wmin
-                    q = np.clip(np.round((w + mn[..., None]) / sc[..., None]), 0, 15).astype(np.uint8)
-                    q_lo = q[..., 0::2]
-                    q_hi = q[..., 1::2]
-                    packed = (q_lo | (q_hi << 4)).astype(np.uint8)  # [oc, kb, 16]
-                    qp = np.ascontiguousarray(packed.transpose(1, 0, 2), dtype=np.uint8)
-                    sm = np.ascontiguousarray(np.stack([sc.T, mn.T], axis=-1).astype(np.float16))
+                    qp, sm = pack_q_tensor(gt[key], oc, ic)
                 lbuf[layer_offsets[idx]:layer_offsets[idx] + qp.nbytes] = qp.tobytes()
                 lbuf[layer_offsets[idx + 1]:layer_offsets[idx + 1] + sm.nbytes] = sm.tobytes()
             for proj, idx in lora_specs:

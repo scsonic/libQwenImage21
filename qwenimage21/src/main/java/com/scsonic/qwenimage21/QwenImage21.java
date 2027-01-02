@@ -37,8 +37,8 @@ public final class QwenImage21 implements AutoCloseable {
             "text_encoder/te_llm_config.json",
     };
 
-    /** Native OpenCL/Vulkan/NPU/CPU layer-by-layer streaming Lightning 4-step DiT in ASFT format (4-bit Q4, ~4.3 GB). */
-    public static final String[] LIGHTNING_4STEP_DIT_FILES = {"qwen-image-2.1-lightning-4step-q4.asft"};
+    /** Native OpenCL/Vulkan/NPU/CPU layer-by-layer streaming UC Lightning 4-step DiT in ASFT format (4-bit Q4_K_M, ~4.35 GB). */
+    public static final String[] LIGHTNING_4STEP_DIT_FILES = {"qwen-image-2.1-uc-lightning-4step-q4.asft"};
     /** Native OpenCL/Vulkan/NPU/CPU layer-by-layer streaming DMD2 2-step DiT in ASFT format (4-bit Q4, ~4.4 GB, ~750 MB peak RAM). */
     public static final String[] DMD2_2STEP_DIT_FILES = {"qwen-image-2.1-dmd2-2step-q4.asft"};
     /** Native OpenCL/Vulkan/NPU/CPU layer-by-layer streaming DMD2 2-step DiT in ASFT format (8-bit Q8, ~7.6 GB, ~950 MB peak RAM). */
@@ -286,9 +286,10 @@ public final class QwenImage21 implements AutoCloseable {
     /** Loads the runtime; the heavy stages are loaded lazily during generation. */
     public QwenImage21(File modelDir, Options options) {
         Options o = options != null ? options : new Options();
-        boolean hasAsft = new File(modelDir, "qwen-image-2.1-dmd2-2step-q4.asft").isFile()
-                || new File(modelDir, "qwen-image-2.1-dmd2-2step-q8.asft").isFile()
+        boolean hasAsft = new File(modelDir, "qwen-image-2.1-uc-lightning-4step-q4.asft").isFile()
                 || new File(modelDir, "qwen-image-2.1-lightning-4step-q4.asft").isFile()
+                || new File(modelDir, "qwen-image-2.1-dmd2-2step-q4.asft").isFile()
+                || new File(modelDir, "qwen-image-2.1-dmd2-2step-q8.asft").isFile()
                 || new File(modelDir, "dit_dmd2_2step.qi21").isFile()
                 || new File(modelDir, "dit_dmd2_2step_q8.qi21").isFile();
         boolean hasTe4b = new File(modelDir, "text_encoder_4b/llm.mnn.weight").isFile();
@@ -421,7 +422,9 @@ public final class QwenImage21 implements AutoCloseable {
 
     /** Null if {@link #SHARED_FILES} + {@link #STANDARD_DIT_FILES} (or DMD2 2-step ASFT) all exist, else the missing ones. */
     public static String missingStandardDitFiles(File modelDir) {
-        if (new File(modelDir, "qwen-image-2.1-dmd2-2step-q4.asft").isFile()
+        if (new File(modelDir, "qwen-image-2.1-uc-lightning-4step-q4.asft").isFile()
+                || new File(modelDir, "qwen-image-2.1-lightning-4step-q4.asft").isFile()
+                || new File(modelDir, "qwen-image-2.1-dmd2-2step-q4.asft").isFile()
                 || new File(modelDir, "qwen-image-2.1-dmd2-2step-q8.asft").isFile()
                 || new File(modelDir, "dit_dmd2_2step.qi21").isFile()) {
             return missingDmd2DitFiles(modelDir);

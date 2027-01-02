@@ -123,9 +123,9 @@ public final class MainActivity extends Activity {
     };
 
     private static final ModelSpec[] SPECS_DIT_4STEP = {
-        new ModelSpec("qwen-image-2.1-lightning-4step-q4.asft", ModelDownloader.ASFT_REPO,
-                "qwen-image-2.1/qwen-image-2.1-lightning-4step-q4.asft",
-                "DiT Lightning 4-Step · 4-bit Q4 (.asft)", 4_667_363_328L, false),
+        new ModelSpec("qwen-image-2.1-uc-lightning-4step-q4.asft", ModelDownloader.ASFT_REPO,
+                "qwen-image-2.1/qwen-image-2.1-uc-lightning-4step-q4.asft",
+                "DiT UC Lightning 4-Step · 4-bit Q4 (.asft)", 4_667_363_328L, false),
     };
 
     private static final ModelSpec[] SPECS_TE_8B = {
@@ -224,9 +224,9 @@ public final class MainActivity extends Activity {
         prefs = getSharedPreferences("qi21_settings", MODE_PRIVATE);
         backendMode = prefs.getInt("backend_mode", QwenImage21.BACKEND_AUTO);
         useDitQ8 = prefs.getBoolean("use_dit_q8", false);
-        useDit4Step = prefs.getBoolean("use_dit_4step", false);
+        useDit4Step = prefs.getBoolean("use_dit_4step", true);
         useTextEncoder4B = prefs.getBoolean("use_te_4b", false);
-        useLiteCa = prefs.getBoolean("use_liteca", false);
+        useLiteCa = prefs.getBoolean("use_liteca", true);
 
         queue = new JobQueueManager(this, modelDir);
         queue.setStreamingConfig(backendMode, useDitQ8, useTextEncoder4B, useDit4Step, useLiteCa);

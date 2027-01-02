@@ -657,12 +657,13 @@ Java_com_scsonic_qwenimage21_QwenImage21_nativeGenerate(JNIEnv* env, jclass, jlo
         std::string img1 = toString(env, inputImage);
         std::string img2 = toString(env, inputImage2);
 
+        std::string uc4sAsft = handle->modelDir + "/qwen-image-2.1-uc-lightning-4step-q4.asft";
         std::string q4s4Asft = handle->modelDir + "/qwen-image-2.1-lightning-4step-q4.asft";
         std::string q8Asft = handle->modelDir + "/qwen-image-2.1-dmd2-2step-q8.asft";
         std::string q4Asft = handle->modelDir + "/qwen-image-2.1-dmd2-2step-q4.asft";
         std::string q8Leg  = handle->modelDir + "/dit_dmd2_2step_q8.qi21";
         std::string q4Leg  = handle->modelDir + "/dit_dmd2_2step.qi21";
-        std::string q4s4Path = fileExists(q4s4Asft) ? q4s4Asft : "";
+        std::string q4s4Path = fileExists(uc4sAsft) ? uc4sAsft : (fileExists(q4s4Asft) ? q4s4Asft : "");
         std::string q8Path = fileExists(q8Asft) ? q8Asft : (fileExists(q8Leg) ? q8Leg : "");
         std::string q4Path = fileExists(q4Asft) ? q4Asft : (fileExists(q4Leg) ? q4Leg : "");
         std::string qi21Path;
